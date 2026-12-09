@@ -35,6 +35,7 @@ class JsonHttp {
     String url, {
     Map<String, String> headers = const {},
     Object? body,
+    Map<String, String>? form,
   }) async {
     try {
       final request = await _client.openUrl(method, Uri.parse(url));
@@ -45,7 +46,14 @@ class JsonHttp {
           cookies.entries.map((e) => '${e.key}=${e.value}').join('; '),
         );
       }
-      if (body != null) {
+      if (form != null) {
+        request.headers.contentType = ContentType(
+          'application',
+          'x-www-form-urlencoded',
+          charset: 'utf-8',
+        );
+        request.add(utf8.encode(Uri(queryParameters: form).query));
+      } else if (body != null) {
         request.headers.contentType = ContentType.json;
         request.add(utf8.encode(jsonEncode(body)));
       }

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:portofel/models/bill.dart';
 import 'package:portofel/providers/bills_provider.dart';
 import 'package:portofel/services/bill_http.dart';
+import 'package:portofel/services/ebloc_api.dart';
 import 'package:portofel/utils/formatters.dart';
 
 void main() {
@@ -116,6 +117,15 @@ void main() {
     expect(back.extras.map((e) => e.name), ['Internet', 'Apă']);
     expect(back.extras.first.fixed, 50);
     expect(back.extras.last.fixed, isNull);
+  });
+
+  test('EblocApi.parseMonth reads the list month formats', () {
+    expect(EblocApi.parseMonth('2026-11'), DateTime(2026, 11));
+    expect(EblocApi.parseMonth('202611'), DateTime(2026, 11));
+    expect(EblocApi.parseMonth('11/2026'), DateTime(2026, 11));
+    expect(EblocApi.parseMonth('Noiembrie 2026'), DateTime(2026, 11));
+    expect(EblocApi.parseMonth(''), isNull);
+    expect(EblocApi.parseMonth('abc'), isNull);
   });
 
   test('parseAmount handles Romanian and standard formats', () {

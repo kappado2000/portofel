@@ -80,6 +80,7 @@ class _BillsScreenState extends State<BillsScreen> {
                     BillProvider.hidroelectrica => 'Utilizator iHidro',
                     BillProvider.eon => 'Email Myline',
                     BillProvider.electrica => 'Email MyElectrica',
+                    BillProvider.ebloc => 'Utilizator e-bloc',
                   },
                   border: const OutlineInputBorder(),
                 ),

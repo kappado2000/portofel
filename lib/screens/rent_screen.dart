@@ -43,12 +43,22 @@ class RentNote {
   final Rent rent;
   final DateTime issueMonth;
   final double? intretinere;
+
+  /// Lista de plată e-bloc a lunii pentru apartamentul chiriei.
+  final List<Bill> ebloc;
+
+  /// Întreținerea a fost trecută manual (altfel vine din e-bloc).
+  final bool intretinereManual;
   final List<Bill> gas;
   final List<Bill> power;
   final List<(RentExtra, double?)> extraValues;
 
   RentNote(BillsProvider provider, this.rent, this.issueMonth)
-    : intretinere = provider.rentIntretinere(rent, issueMonth),
+    : intretinereManual = provider.rentIntretinere(rent, issueMonth) != null,
+      ebloc = provider.rentBills(rent, BillProvider.ebloc, issueMonth),
+      intretinere =
+          provider.rentIntretinere(rent, issueMonth) ??
+          _sum(provider.rentBills(rent, BillProvider.ebloc, issueMonth)),
       extraValues = [
         for (final e in rent.extras)
           (e, e.fixed ?? provider.rentValue(rent, e.id, issueMonth)),
@@ -410,11 +420,12 @@ class _RentScreenState extends State<RentScreen> {
     final code = await showDialog<String>(
       context: context,
       builder: (ctx) => SimpleDialog(
-        title: Text(
-          p == BillProvider.eon
-              ? 'Adresa pentru gaz (E.ON)'
-              : 'Adresa pentru curent (Hidroelectrica)',
-        ),
+        title: Text(switch (p) {
+          BillProvider.eon => 'Adresa pentru gaz (E.ON)',
+          BillProvider.hidroelectrica =>
+            'Adresa pentru curent (Hidroelectrica)',
+          _ => 'Apartamentul pentru întreținere (e-bloc)',
+        }),
         children: [
           if (locations.isEmpty)
             const Padding(
@@ -641,6 +652,7 @@ class _RentScreenState extends State<RentScreen> {
             onSelected: (v) => switch (v) {
               'gas' => _chooseAddress(rent, BillProvider.eon),
               'power' => _chooseAddress(rent, BillProvider.hidroelectrica),
+              'ebloc' => _chooseAddress(rent, BillProvider.ebloc),
               'rename' => _rename(rent),
               'extras' => _pickExtraToEdit(rent),
               _ => _delete(rent),
@@ -650,6 +662,10 @@ class _RentScreenState extends State<RentScreen> {
               PopupMenuItem(
                 value: 'power',
                 child: Text('Adresa pentru curent'),
+              ),
+              PopupMenuItem(
+                value: 'ebloc',
+                child: Text('Apartamentul din e-bloc'),
               ),
               PopupMenuItem(value: 'extras', child: Text('Modifică marcajele')),
               PopupMenuItem(value: 'rename', child: Text('Redenumește')),
@@ -702,6 +718,14 @@ class _RentScreenState extends State<RentScreen> {
                     note.intretinere == null
                         ? 'de completat'
                         : _lei(note.intretinere!),
+                    detail: note.intretinereManual
+                        ? 'trecută manual'
+                        : note.ebloc.isNotEmpty
+                        ? 'din e-bloc · apasă ca s-o înlocuiești'
+                        : provider.rentLocationKey(rent, BillProvider.ebloc) ==
+                              null
+                        ? null
+                        : 'lista din e-bloc nu e publicată încă',
                     onTap: () => _editIntretinere(note),
                     pending: note.intretinere == null,
                   ),

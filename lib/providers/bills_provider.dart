@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 import '../models/bill.dart';
 import '../services/bill_http.dart';
 import '../services/electrica_api.dart';
+import '../services/ebloc_api.dart';
 import '../services/eon_api.dart';
 import '../services/hidroelectrica_api.dart';
 
@@ -731,6 +732,7 @@ class BillsProvider extends ChangeNotifier {
             BillProvider.hidroelectrica => await _fetchHidro(creds),
             BillProvider.eon => await _fetchEon(account.id, creds, askMfaCode),
             BillProvider.electrica => await _fetchElectrica(creds),
+            BillProvider.ebloc => await _fetchEbloc(creds),
           };
           if (fetched == null) {
             _errors[account.id] =
@@ -786,6 +788,21 @@ class BillsProvider extends ChangeNotifier {
         since: _sinceFor(BillProvider.electrica),
         sinceDefault: _sinceDefault,
         skip: _skipFor(BillProvider.electrica),
+      );
+      return (bills, api.locations);
+    } finally {
+      api.close();
+    }
+  }
+
+  Future<(List<Bill>, Map<String, String>)> _fetchEbloc(
+    (String, String) creds,
+  ) async {
+    final api = EblocApi();
+    try {
+      await api.login(creds.$1, creds.$2);
+      final bills = await api.fetchOpenBills(
+        skip: _skipFor(BillProvider.ebloc),
       );
       return (bills, api.locations);
     } finally {
@@ -868,9 +885,11 @@ class BillsProvider extends ChangeNotifier {
       throw BillFetchException('Contul $name nu mai este conectat.');
     }
     Uint8List? pdf;
-    if (bill.provider == BillProvider.electrica) {
+    if (bill.provider == BillProvider.electrica ||
+        bill.provider == BillProvider.ebloc) {
       throw BillFetchException(
-        'Deschiderea facturii nu e disponibilă încă pentru Electrica.',
+        'Deschiderea facturii nu e disponibilă pentru '
+        '${billProviderLabel(bill.provider)}.',
       );
     }
     if (bill.provider == BillProvider.hidroelectrica) {
