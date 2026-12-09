@@ -99,7 +99,7 @@ class RentNote {
   String get totalLine =>
       'Total cheltuieli întreținere, luna $monthName: ${_lei(total)}';
 
-  String get message => [title, ...lines, '', totalLine].join('\n');
+  String get message => [title, '', ...lines, '', totalLine].join('\n');
 }
 
 // ─────────────────────────── Lista chiriilor ───────────────────────────
@@ -903,6 +903,7 @@ class RentHistoryScreen extends StatelessWidget {
                                 await _sendOnWhatsApp(
                                   [
                                     '${m['title']}',
+                                    '',
                                     for (final line
                                         in (m['lines'] as List? ?? const []))
                                       '$line',
