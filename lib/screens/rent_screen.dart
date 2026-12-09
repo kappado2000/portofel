@@ -1,0 +1,916 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../models/account.dart';
+import '../models/bill.dart';
+import '../providers/bills_provider.dart';
+import '../utils/card_styles.dart';
+import '../utils/formatters.dart';
+import 'bill_pdf_screen.dart';
+
+const _months = [
+  'Ianuarie',
+  'Februarie',
+  'Martie',
+  'Aprilie',
+  'Mai',
+  'Iunie',
+  'Iulie',
+  'August',
+  'Septembrie',
+  'Octombrie',
+  'Noiembrie',
+  'Decembrie',
+];
+
+String _lei(double v) => formatAmount(v, AccountCurrency.ron);
+
+DateTime _thisMonth() {
+  final now = DateTime.now();
+  return DateTime(now.year, now.month);
+}
+
+/// Deschide WhatsApp cu [text] gata de trimis (contactul se alege acolo).
+Future<bool> _sendOnWhatsApp(String text) => launchUrl(
+  Uri.parse('https://wa.me/?text=${Uri.encodeComponent(text)}'),
+  mode: LaunchMode.externalApplication,
+);
+
+/// Nota unei chirii pentru o lună: luna din titlu e cea dinaintea lunii
+/// [issueMonth], în care se emit facturile de gaz și curent.
+class RentNote {
+  final Rent rent;
+  final DateTime issueMonth;
+  final double? intretinere;
+  final List<Bill> gas;
+  final List<Bill> power;
+  final List<(RentExtra, double?)> extraValues;
+
+  RentNote(BillsProvider provider, this.rent, this.issueMonth)
+    : intretinere = provider.rentIntretinere(rent, issueMonth),
+      extraValues = [
+        for (final e in rent.extras)
+          (e, e.fixed ?? provider.rentValue(rent, e.id, issueMonth)),
+      ],
+      gas = provider.rentBills(rent, BillProvider.eon, issueMonth),
+      power = provider.rentBills(rent, BillProvider.hidroelectrica, issueMonth);
+
+  String get monthName =>
+      _months[DateTime(issueMonth.year, issueMonth.month - 1).month - 1];
+
+  static double? _sum(List<Bill> bills) =>
+      bills.isEmpty ? null : bills.fold<double>(0, (s, b) => s + b.amount);
+
+  double? get gasTotal => _sum(gas);
+  double? get powerTotal => _sum(power);
+
+  double get total =>
+      rent.garbage +
+      (intretinere ?? 0) +
+      (gasTotal ?? 0) +
+      (powerTotal ?? 0) +
+      extraValues.fold<double>(0, (s, e) => s + (e.$2 ?? 0));
+
+  String get title => 'Cheltuieli luna $monthName';
+
+  List<String> get lines {
+    String v(double? x) => x == null ? 'încă nedisponibil' : _lei(x);
+    return [
+      '• Gunoiul: ${rent.garbageNote.isEmpty ? '' : '${rent.garbageNote} = '}'
+          '${_lei(rent.garbage)}',
+      '• Întreținere: ${v(intretinere)}',
+      '• Gaz: ${v(gasTotal)}',
+      '• Curent: ${v(powerTotal)}',
+      for (final (e, value) in extraValues) '• ${e.name}: ${v(value)}',
+    ];
+  }
+
+  String get totalLine =>
+      'Total cheltuieli întreținere, luna $monthName: ${_lei(total)}';
+
+  String get message => [title, ...lines, '', totalLine].join('\n');
+}
+
+// ─────────────────────────── Lista chiriilor ───────────────────────────
+
+/// Lista chiriilor, cu totalul lunii curente și adăugarea uneia noi.
+class RentListScreen extends StatelessWidget {
+  const RentListScreen({super.key});
+
+  Future<void> _add(BuildContext context) async {
+    final provider = context.read<BillsProvider>();
+    final name = await _askText(
+      context,
+      'Chirie nouă',
+      'Nume (ex. Chirie Adi)',
+    );
+    if (name == null || name.trim().isEmpty || !context.mounted) return;
+    final rent = await provider.addRent(name);
+    if (!context.mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => RentScreen(rentId: rent.id)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<BillsProvider>();
+    final month = _thisMonth();
+
+    return Scaffold(
+      backgroundColor: billsPageBackground(context),
+      appBar: AppBar(
+        backgroundColor: billsPageBackground(context),
+        title: const Text('Chirii'),
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _add(context),
+        icon: const Icon(Icons.add),
+        label: const Text('Chirie nouă'),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+        children: [
+          for (final rent in provider.rents)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.home_work_outlined),
+                title: Text(
+                  rent.name,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: Builder(
+                  builder: (_) {
+                    final note = RentNote(provider, rent, month);
+                    return Text('${note.title}: ${_lei(note.total)}');
+                  },
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => RentScreen(rentId: rent.id),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<String?> _askText(
+  BuildContext context,
+  String title,
+  String label, {
+  String initial = '',
+}) {
+  final controller = TextEditingController(text: initial);
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      content: TextField(
+        controller: controller,
+        autofocus: true,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+        ),
+        onSubmitted: (v) => Navigator.pop(ctx, v),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Renunță'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, controller.text),
+          child: const Text('Salvează'),
+        ),
+      ],
+    ),
+  );
+}
+
+double? _parseLei(String text) {
+  final t = text.trim().replaceAll(' ', '').replaceAll(',', '.');
+  return t.isEmpty ? null : double.tryParse(t);
+}
+
+// ─────────────────────────── O chirie ───────────────────────────
+
+/// Nota lunară a unei chirii, cu trimiterea pe WhatsApp.
+class RentScreen extends StatefulWidget {
+  final String rentId;
+
+  const RentScreen({super.key, required this.rentId});
+
+  @override
+  State<RentScreen> createState() => _RentScreenState();
+}
+
+class _RentScreenState extends State<RentScreen> {
+  DateTime _issueMonth = _thisMonth();
+
+  void _shiftMonth(int delta) => setState(
+    () => _issueMonth = DateTime(_issueMonth.year, _issueMonth.month + delta),
+  );
+
+  Future<void> _refresh() => context.read<BillsProvider>().refresh(
+    askMfaCode: (challenge, username) =>
+        mounted ? askEonMfaCode(context, challenge, username) : Future.value(),
+  );
+
+  Future<void> _editIntretinere(RentNote note) async {
+    final provider = context.read<BillsProvider>();
+    final value = await _askText(
+      context,
+      'Întreținere — ${note.monthName}',
+      'Suma (lei)',
+      initial: note.intretinere == null
+          ? ''
+          : note.intretinere!.toStringAsFixed(2).replaceAll('.', ','),
+    );
+    if (value == null) return;
+    await provider.setRentValue(
+      note.rent,
+      'intretinere',
+      _issueMonth,
+      _parseLei(value),
+    );
+  }
+
+  Future<void> _editExtraValue(RentNote note, RentExtra extra) async {
+    final provider = context.read<BillsProvider>();
+    final current = provider.rentValue(note.rent, extra.id, _issueMonth);
+    final value = await _askText(
+      context,
+      '${extra.name} — ${note.monthName}',
+      'Suma (lei)',
+      initial: current == null
+          ? ''
+          : current.toStringAsFixed(2).replaceAll('.', ','),
+    );
+    if (value == null) return;
+    await provider.setRentValue(
+      note.rent,
+      extra.id,
+      _issueMonth,
+      _parseLei(value),
+    );
+  }
+
+  /// Adaugă un marcaj nou sau, cu [extra], îl modifică / șterge.
+  Future<void> _editExtra(Rent rent, {RentExtra? extra}) async {
+    final provider = context.read<BillsProvider>();
+    final name = TextEditingController(text: extra?.name ?? '');
+    final amount = TextEditingController(
+      text: extra?.fixed == null
+          ? ''
+          : extra!.fixed!.toStringAsFixed(2).replaceAll('.', ','),
+    );
+    var fixed = extra?.fixed != null;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text(extra == null ? 'Marcaj nou' : 'Marcaj'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: name,
+                autofocus: extra == null,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  labelText: 'Nume (ex. Internet)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text('Aceeași sumă în fiecare lună'),
+                value: fixed,
+                onChanged: (v) => setLocal(() => fixed = v ?? false),
+              ),
+              if (fixed)
+                TextField(
+                  controller: amount,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Suma pe lună (lei)',
+                    border: OutlineInputBorder(),
+                  ),
+                )
+              else
+                const Text('Suma o treci în fiecare lună, ca la întreținere.'),
+            ],
+          ),
+          actions: [
+            if (extra != null)
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, 'delete'),
+                child: const Text('Șterge'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Renunță'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'save'),
+              child: const Text('Salvează'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (action == null) return;
+    final list = List.of(rent.extras);
+    if (action == 'delete') {
+      list.removeWhere((e) => e.id == extra!.id);
+    } else {
+      if (name.text.trim().isEmpty) return;
+      final updated = RentExtra(
+        id: extra?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
+        name: name.text.trim(),
+        fixed: fixed ? (_parseLei(amount.text) ?? 0) : null,
+      );
+      final i = list.indexWhere((e) => e.id == updated.id);
+      i < 0 ? list.add(updated) : list[i] = updated;
+    }
+    await provider.updateRent(rent.copyWith(extras: list));
+  }
+
+  Future<void> _editGarbage(Rent rent) async {
+    final provider = context.read<BillsProvider>();
+    final amount = TextEditingController(
+      text: rent.garbage.toStringAsFixed(2).replaceAll('.', ','),
+    );
+    final note = TextEditingController(text: rent.garbageNote);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Gunoiul'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: note,
+              decoration: const InputDecoration(
+                labelText: 'Calcul (ex. (155 × 2) = 310 / 12)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: amount,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Suma pe lună (lei)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Renunță'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Salvează'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await provider.updateRent(
+      rent.copyWith(
+        garbage: _parseLei(amount.text) ?? 0,
+        garbageNote: note.text.trim(),
+      ),
+    );
+  }
+
+  Future<void> _chooseAddress(Rent rent, BillProvider p) async {
+    final provider = context.read<BillsProvider>();
+    final current = provider.rentLocationKey(rent, p);
+    final locations = provider.locationsFor(p);
+    final code = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(
+          p == BillProvider.eon
+              ? 'Adresa pentru gaz (E.ON)'
+              : 'Adresa pentru curent (Hidroelectrica)',
+        ),
+        children: [
+          if (locations.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'Nu se cunosc încă adresele. Actualizează facturile, apoi '
+                'revino aici.',
+              ),
+            ),
+          for (final (c, address) in locations)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, c),
+              child: Row(
+                children: [
+                  Icon(
+                    BillsProvider.locationKey(p, c) == current
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(address.isEmpty ? 'Cod $c' : address)),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (code != null) await provider.setRentLocation(rent, p, code);
+  }
+
+  Future<void> _pickExtraToEdit(Rent rent) async {
+    if (rent.extras.isEmpty) {
+      await _editExtra(rent);
+      return;
+    }
+    final extra = await showDialog<RentExtra>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('Ce marcaj modifici?'),
+        children: [
+          for (final e in rent.extras)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, e),
+              child: Text(e.name),
+            ),
+        ],
+      ),
+    );
+    if (extra != null) await _editExtra(rent, extra: extra);
+  }
+
+  Future<void> _rename(Rent rent) async {
+    final provider = context.read<BillsProvider>();
+    final name = await _askText(
+      context,
+      'Redenumește chiria',
+      'Nume',
+      initial: rent.name,
+    );
+    if (name == null || name.trim().isEmpty) return;
+    await provider.updateRent(rent.copyWith(name: name.trim()));
+  }
+
+  Future<void> _delete(Rent rent) async {
+    final provider = context.read<BillsProvider>();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Ștergi chiria „${rent.name}”?'),
+        content: const Text(
+          'Se șterg și sumele de întreținere trecute la ea. Facturile nu se '
+          'ating.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Renunță'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Șterge'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    Navigator.pop(context);
+    await provider.deleteRent(rent.id);
+  }
+
+  Future<void> _send(RentNote note) async {
+    final provider = context.read<BillsProvider>();
+    await provider.saveRentMonth(
+      note.rent,
+      note.issueMonth,
+      title: note.title,
+      lines: note.lines,
+      total: note.total,
+    );
+    final ok = await _sendOnWhatsApp(note.message);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Luna ${note.monthName} a fost salvată în istoricul chiriei.'
+              : 'Salvată în istoric, dar WhatsApp nu a putut fi deschis.',
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<BillsProvider>();
+    final rent = provider.rentById(widget.rentId);
+    if (rent == null) return const Scaffold();
+    final note = RentNote(provider, rent, _issueMonth);
+    final isCurrent = _issueMonth == _thisMonth();
+    final textTheme = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final missing = [
+      if (note.intretinere == null) 'întreținerea',
+      if (note.gasTotal == null) 'gazul',
+      if (note.powerTotal == null) 'curentul',
+      for (final (e, v) in note.extraValues)
+        if (v == null) e.name.toLowerCase(),
+    ];
+    final issued = 'facturi emise în ${_months[_issueMonth.month - 1]}';
+
+    String? place(BillProvider p) {
+      final key = provider.rentLocationKey(rent, p);
+      if (key == null) return 'adresă nealeasă';
+      for (final (c, address) in provider.locationsFor(p)) {
+        if (BillsProvider.locationKey(p, c) == key) return address;
+      }
+      return null;
+    }
+
+    Widget item(
+      String label,
+      String value, {
+      String? detail,
+      VoidCallback? onTap,
+      bool pending = false,
+    }) => InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 6, right: 10),
+              child: Icon(Icons.circle, size: 9),
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: textTheme.titleMedium),
+                  if (detail != null)
+                    Text(
+                      detail,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text(
+              value,
+              style: textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+                color: pending ? scheme.onSurfaceVariant : null,
+              ),
+            ),
+            if (onTap != null) ...[
+              const SizedBox(width: 6),
+              Icon(Icons.edit_outlined, size: 18, color: scheme.primary),
+            ],
+          ],
+        ),
+      ),
+    );
+
+    String billValue(double? v) => v == null ? 'neemisă' : _lei(v);
+
+    return Scaffold(
+      backgroundColor: billsPageBackground(context),
+      appBar: AppBar(
+        backgroundColor: billsPageBackground(context),
+        title: Text(rent.name),
+        actions: [
+          if (provider.refreshing)
+            const Padding(
+              padding: EdgeInsets.all(14),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          else
+            IconButton(
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Actualizează facturile',
+              onPressed: provider.hasAnyAccount ? _refresh : null,
+            ),
+          IconButton(
+            icon: const Icon(Icons.history),
+            tooltip: 'Istoricul chiriei',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => RentHistoryScreen(rentId: rent.id),
+              ),
+            ),
+          ),
+          PopupMenuButton<String>(
+            onSelected: (v) => switch (v) {
+              'gas' => _chooseAddress(rent, BillProvider.eon),
+              'power' => _chooseAddress(rent, BillProvider.hidroelectrica),
+              'rename' => _rename(rent),
+              'extras' => _pickExtraToEdit(rent),
+              _ => _delete(rent),
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'gas', child: Text('Adresa pentru gaz')),
+              PopupMenuItem(
+                value: 'power',
+                child: Text('Adresa pentru curent'),
+              ),
+              PopupMenuItem(value: 'extras', child: Text('Modifică marcajele')),
+              PopupMenuItem(value: 'rename', child: Text('Redenumește')),
+              PopupMenuItem(value: 'delete', child: Text('Șterge chiria')),
+            ],
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        children: [
+          Row(
+            children: [
+              IconButton(
+                icon: const Icon(Icons.chevron_left),
+                tooltip: 'Luna anterioară',
+                onPressed: () => _shiftMonth(-1),
+              ),
+              Expanded(
+                child: Text(
+                  note.title,
+                  textAlign: TextAlign.center,
+                  style: textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.chevron_right),
+                tooltip: 'Luna următoare',
+                onPressed: isCurrent ? null : () => _shiftMonth(1),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  item(
+                    'Gunoiul',
+                    _lei(rent.garbage),
+                    detail: rent.garbageNote.isEmpty ? null : rent.garbageNote,
+                    onTap: () => _editGarbage(rent),
+                  ),
+                  item(
+                    'Întreținere',
+                    note.intretinere == null
+                        ? 'de completat'
+                        : _lei(note.intretinere!),
+                    onTap: () => _editIntretinere(note),
+                    pending: note.intretinere == null,
+                  ),
+                  item(
+                    'Gaz',
+                    billValue(note.gasTotal),
+                    detail: [
+                      'E.ON',
+                      ?place(BillProvider.eon),
+                      issued,
+                    ].join(' · '),
+                    pending: note.gasTotal == null,
+                  ),
+                  item(
+                    'Curent',
+                    billValue(note.powerTotal),
+                    detail: [
+                      'Hidroelectrica',
+                      ?place(BillProvider.hidroelectrica),
+                      issued,
+                    ].join(' · '),
+                    pending: note.powerTotal == null,
+                  ),
+                  for (final (e, value) in note.extraValues)
+                    item(
+                      e.name,
+                      value == null ? 'de completat' : _lei(value),
+                      detail: e.fixed != null
+                          ? 'sumă fixă — apasă ca s-o schimbi'
+                          : null,
+                      onTap: () => e.fixed != null
+                          ? _editExtra(rent, extra: e)
+                          : _editExtraValue(note, e),
+                      pending: value == null,
+                    ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => _editExtra(rent),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Adaugă marcaj'),
+                    ),
+                  ),
+                  const Divider(height: 24),
+                  Text(
+                    'Total cheltuieli întreținere, luna ${note.monthName}',
+                    style: textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _lei(note.total),
+                    style: textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (missing.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Lipsește încă ${missing.join(', ')}; totalul se completează '
+              'când apar.',
+              style: textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF25D366),
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+            onPressed: () => _send(note),
+            icon: const Icon(Icons.send),
+            label: const Text('Trimite cheltuielile pe WhatsApp'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────── Istoricul unei chirii ───────────────────────────
+
+/// Lunile trimise ale unei chirii, cu sumele din momentul trimiterii.
+class RentHistoryScreen extends StatelessWidget {
+  final String rentId;
+
+  const RentHistoryScreen({super.key, required this.rentId});
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<BillsProvider>();
+    final rent = provider.rentById(rentId);
+    if (rent == null) return const Scaffold();
+    final months = provider.rentHistory(rent);
+    final textTheme = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      backgroundColor: billsPageBackground(context),
+      appBar: AppBar(
+        backgroundColor: billsPageBackground(context),
+        title: Text('Istoric ${rent.name}'),
+      ),
+      body: months.isEmpty
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: Text(
+                  'Nicio lună salvată încă. O lună intră aici când îi trimiți '
+                  'cheltuielile pe WhatsApp.',
+                  textAlign: TextAlign.center,
+                  style: textTheme.bodyLarge?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            )
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+              children: [
+                for (final m in months)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${m['title']}',
+                                  style: textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                for (final line
+                                    in (m['lines'] as List? ?? const []))
+                                  Text('$line'),
+                                const SizedBox(height: 6),
+                                Text(
+                                  'Total: ${_lei((m['total'] as num?)?.toDouble() ?? 0)}',
+                                  style: textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                if (DateTime.tryParse('${m['savedAt']}')
+                                    case final saved?)
+                                  Text(
+                                    'Trimisă ${dateTimeFormat.format(saved)}',
+                                    style: textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          PopupMenuButton<String>(
+                            onSelected: (v) async {
+                              if (v == 'send') {
+                                final total =
+                                    (m['total'] as num?)?.toDouble() ?? 0;
+                                final monthName = '${m['title']}'.replaceFirst(
+                                  'Cheltuieli luna ',
+                                  '',
+                                );
+                                await _sendOnWhatsApp(
+                                  [
+                                    '${m['title']}',
+                                    for (final line
+                                        in (m['lines'] as List? ?? const []))
+                                      '$line',
+                                    '',
+                                    'Total cheltuieli întreținere, luna '
+                                        '$monthName: ${_lei(total)}',
+                                  ].join('\n'),
+                                );
+                              } else {
+                                await provider.deleteRentMonth(
+                                  rent,
+                                  '${m['month']}',
+                                );
+                              }
+                            },
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(
+                                value: 'send',
+                                child: Text('Retrimite pe WhatsApp'),
+                              ),
+                              PopupMenuItem(
+                                value: 'delete',
+                                child: Text('Șterge din istoric'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
+}

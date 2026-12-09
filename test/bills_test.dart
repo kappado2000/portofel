@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:portofel/models/bill.dart';
+import 'package:portofel/providers/bills_provider.dart';
 import 'package:portofel/services/bill_http.dart';
 import 'package:portofel/utils/formatters.dart';
 
@@ -84,10 +85,37 @@ void main() {
   });
 
   test('shortStreet keeps only the street name', () {
-    expect(shortStreet('Strada MIHAI EMINESCU 12, IASI'), 'str. Mihai Eminescu');
+    expect(
+      shortStreet('Strada MIHAI EMINESCU 12, IASI'),
+      'str. Mihai Eminescu',
+    );
     expect(shortStreet('Avram Iancu 20, Iasi'), 'Avram Iancu');
     expect(shortStreet('Strada LALELELOR 7, ap. 2, IASI'), 'str. Lalelelor');
     expect(shortStreet(''), '');
+  });
+
+  test('Rent round-trips with its custom items', () {
+    const rent = Rent(
+      id: 'r1',
+      name: 'Chirie',
+      garbage: 25,
+      garbageNote: '(155 × 2) = 310 / 12',
+      locations: {'eon': 'eon|002104141682'},
+      match: 'cutezan|43',
+      extras: [
+        RentExtra(id: 'e1', name: 'Internet', fixed: 50),
+        RentExtra(id: 'e2', name: 'Apă'),
+      ],
+    );
+    final back = Rent.fromMap(rent.toMap());
+    expect(back.name, 'Chirie');
+    expect(back.garbage, 25);
+    expect(back.garbageNote, '(155 × 2) = 310 / 12');
+    expect(back.locations['eon'], 'eon|002104141682');
+    expect(back.match, 'cutezan|43');
+    expect(back.extras.map((e) => e.name), ['Internet', 'Apă']);
+    expect(back.extras.first.fixed, 50);
+    expect(back.extras.last.fixed, isNull);
   });
 
   test('parseAmount handles Romanian and standard formats', () {

@@ -50,6 +50,97 @@ class BillPage {
   };
 }
 
+/// Un marcaj adăugat de utilizator la o chirie (ex. „Internet”): cu sumă
+/// fixă pe lună ([fixed]) sau trecută în fiecare lună.
+class RentExtra {
+  final String id;
+  final String name;
+  final double? fixed;
+
+  const RentExtra({required this.id, required this.name, this.fixed});
+
+  Map<String, dynamic> toMap() => {'id': id, 'name': name, 'fixed': fixed};
+
+  factory RentExtra.fromMap(Map m) => RentExtra(
+    id: '${m['id']}',
+    name: '${m['name'] ?? ''}',
+    fixed: (m['fixed'] as num?)?.toDouble(),
+  );
+}
+
+/// O chirie: nota lunară cu gunoiul, întreținerea, gazul (E.ON) și
+/// curentul (Hidroelectrica) de la o adresă.
+class Rent {
+  final String id;
+  final String name;
+  final double garbage;
+  final String garbageNote;
+
+  /// Adresa aleasă pe furnizor: numele furnizorului → cheia adresei.
+  final Map<String, String> locations;
+
+  /// Pentru prima chirie: cuvintele după care se găsește singură adresa,
+  /// cât timp nu a fost aleasă alta.
+  final String? match;
+
+  /// Marcajele adăugate de utilizator, în ordinea afișării.
+  final List<RentExtra> extras;
+
+  const Rent({
+    required this.id,
+    required this.name,
+    this.garbage = 0,
+    this.garbageNote = '',
+    this.locations = const {},
+    this.match,
+    this.extras = const [],
+  });
+
+  Rent copyWith({
+    String? name,
+    double? garbage,
+    String? garbageNote,
+    Map<String, String>? locations,
+    List<RentExtra>? extras,
+  }) => Rent(
+    id: id,
+    name: name ?? this.name,
+    garbage: garbage ?? this.garbage,
+    garbageNote: garbageNote ?? this.garbageNote,
+    locations: locations ?? this.locations,
+    match: match,
+    extras: extras ?? this.extras,
+  );
+
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'name': name,
+    'garbage': garbage,
+    'garbageNote': garbageNote,
+    'locations': locations,
+    'match': match,
+    'extras': [for (final e in extras) e.toMap()],
+  };
+
+  factory Rent.fromMap(Map m) => Rent(
+    id: '${m['id']}',
+    name: '${m['name'] ?? 'Chirie'}',
+    garbage: (m['garbage'] as num?)?.toDouble() ?? 0,
+    garbageNote: '${m['garbageNote'] ?? ''}',
+    locations: {
+      if (m['locations'] is Map)
+        for (final e in (m['locations'] as Map).entries)
+          '${e.key}': '${e.value}',
+    },
+    match: m['match'] as String?,
+    extras: [
+      if (m['extras'] is List)
+        for (final e in (m['extras'] as List).whereType<Map>())
+          RentExtra.fromMap(e),
+    ],
+  );
+}
+
 /// Facturile de utilități ale profilului activ. Facturile stau într-o cutie
 /// Hive per profil; datele de logare la furnizori stau în stocarea securizată
 /// a sistemului (Keychain / Keystore), nu în Hive.
@@ -212,11 +303,181 @@ class BillsProvider extends ChangeNotifier {
     return DateTime(d.year, d.month, d.day).subtract(const Duration(days: 1));
   }
 
+  // ── Chirii ──
+
+  List<Rent> _rents = [];
+
+  /// Chiriile, în ordinea creării. Prima („Chirie”, Cutezanței 43, gunoi
+  /// 25 lei) se creează automat.
+  List<Rent> get rents => List.unmodifiable(_rents);
+
+  Rent? rentById(String id) => _rents.where((r) => r.id == id).firstOrNull;
+
+  void _loadRents() {
+    final raw = _metaBox?.get('rents');
+    _rents = [
+      if (raw is List)
+        for (final m in raw.whereType<Map>()) Rent.fromMap(m),
+    ];
+    if (_rents.isEmpty) {
+      _rents.add(
+        Rent(
+          id: 'chirie',
+          name: 'Chirie',
+          garbage: 25,
+          garbageNote: '(155 × 2) = 310 / 12',
+          match: 'cutezan|43',
+        ),
+      );
+    }
+  }
+
+  Future<void> _saveRents() async {
+    await _metaBox?.put('rents', [for (final r in _rents) r.toMap()]);
+    notifyListeners();
+  }
+
+  Future<Rent> addRent(String name) async {
+    final rent = Rent(id: const Uuid().v4(), name: name.trim());
+    _rents.add(rent);
+    await _saveRents();
+    return rent;
+  }
+
+  Future<void> updateRent(Rent rent) async {
+    final i = _rents.indexWhere((r) => r.id == rent.id);
+    if (i >= 0) _rents[i] = rent;
+    await _saveRents();
+  }
+
+  Future<void> deleteRent(String id) async {
+    _rents.removeWhere((r) => r.id == id);
+    await _saveRents();
+  }
+
+  /// Cheia adresei chiriei pentru furnizorul [p] (gaz = E.ON, curent =
+  /// Hidroelectrica): cea aleasă sau, la prima chirie, adresa din
+  /// Cutezanței 43, găsită după text.
+  String? rentLocationKey(Rent rent, BillProvider p) {
+    final saved = rent.locations[p.name];
+    if (saved != null && saved.isNotEmpty) return saved;
+    final match = rent.match;
+    if (match == null) return null;
+    final words = match.split('|');
+    for (final (code, address) in locationsFor(p)) {
+      final a = address.toLowerCase();
+      if (words.every((w) => RegExp('\\b${RegExp.escape(w)}').hasMatch(a))) {
+        return _locKey(p, code);
+      }
+    }
+    return null;
+  }
+
+  Future<void> setRentLocation(Rent rent, BillProvider p, String code) =>
+      updateRent(
+        rent.copyWith(locations: {...rent.locations, p.name: _locKey(p, code)}),
+      );
+
+  static String _monthKey(DateTime m) =>
+      '${m.year}-${m.month.toString().padLeft(2, '0')}';
+
+  /// Suma trecută de utilizator pentru luna [issueMonth]: întreținerea
+  /// ([item] = `intretinere`) sau un marcaj cu sumă lunară ([item] = id-ul
+  /// lui).
+  double? rentValue(Rent rent, String item, DateTime issueMonth) {
+    final map = _metaBox?.get('rent_intretinere');
+    final key = item == 'intretinere'
+        ? '${rent.id}|${_monthKey(issueMonth)}'
+        : '${rent.id}|$item|${_monthKey(issueMonth)}';
+    final v = map is Map ? map[key] : null;
+    return v is num ? v.toDouble() : null;
+  }
+
+  Future<void> setRentValue(
+    Rent rent,
+    String item,
+    DateTime issueMonth,
+    double? value,
+  ) async {
+    final raw = _metaBox?.get('rent_intretinere');
+    final map = <String, double>{
+      if (raw is Map)
+        for (final e in raw.entries)
+          if (e.value is num) '${e.key}': (e.value as num).toDouble(),
+    };
+    final key = item == 'intretinere'
+        ? '${rent.id}|${_monthKey(issueMonth)}'
+        : '${rent.id}|$item|${_monthKey(issueMonth)}';
+    value == null ? map.remove(key) : map[key] = value;
+    await _metaBox?.put('rent_intretinere', map);
+    notifyListeners();
+  }
+
+  double? rentIntretinere(Rent rent, DateTime issueMonth) =>
+      rentValue(rent, 'intretinere', issueMonth);
+
+  /// Lunile salvate în istoricul chiriei, cele mai noi primele. Fiecare e
+  /// o hartă cu `month` (yyyy-MM, luna emiterii facturilor), `title`,
+  /// `lines` (rândurile notei), `total` și `savedAt`.
+  List<Map<String, dynamic>> rentHistory(Rent rent) {
+    final raw = _metaBox?.get('rent_history_${rent.id}');
+    final list = [
+      if (raw is List)
+        for (final m in raw.whereType<Map>()) Map<String, dynamic>.from(m),
+    ];
+    list.sort((a, b) => '${b['month']}'.compareTo('${a['month']}'));
+    return list;
+  }
+
+  /// Salvează (sau înlocuiește) luna [issueMonth] în istoricul chiriei.
+  Future<void> saveRentMonth(
+    Rent rent,
+    DateTime issueMonth, {
+    required String title,
+    required List<String> lines,
+    required double total,
+  }) async {
+    final key = _monthKey(issueMonth);
+    final list = rentHistory(rent)..removeWhere((m) => m['month'] == key);
+    list.add({
+      'month': key,
+      'title': title,
+      'lines': lines,
+      'total': total,
+      'savedAt': DateTime.now().toIso8601String(),
+    });
+    await _metaBox?.put('rent_history_${rent.id}', list);
+    notifyListeners();
+  }
+
+  Future<void> deleteRentMonth(Rent rent, String monthKey) async {
+    final list = rentHistory(rent)..removeWhere((m) => m['month'] == monthKey);
+    await _metaBox?.put('rent_history_${rent.id}', list);
+    notifyListeners();
+  }
+
+  /// Facturile furnizorului [p] de la adresa chiriei, emise în luna
+  /// [issueMonth] — inclusiv cele bifate sau trecute în istoric.
+  List<Bill> rentBills(Rent rent, BillProvider p, DateTime issueMonth) {
+    final key = rentLocationKey(rent, p);
+    if (key == null) return const [];
+    return _bills
+        .where(
+          (b) =>
+              _locKey(b.provider, b.contractCode) == key &&
+              b.issueDate?.year == issueMonth.year &&
+              b.issueDate?.month == issueMonth.month,
+        )
+        .toList();
+  }
+
   /// Adresele care nu se interoghează: cele ascunse de pe pagina
   /// principală, dacă nu au fost puse pe o altă pagină.
   Set<String> _skipFor(BillProvider p) => {
     for (final key in _hidden)
-      if (key.startsWith('${p.name}|') && pageOfLocation(key) == null)
+      if (key.startsWith('${p.name}|') &&
+          pageOfLocation(key) == null &&
+          !_rents.any((r) => rentLocationKey(r, p) == key))
         key.substring(p.name.length + 1),
   };
 
@@ -323,6 +584,7 @@ class BillsProvider extends ChangeNotifier {
     }
     _errors.clear();
     await _migrateSingleAccounts();
+    _loadRents();
     _accounts = [
       for (final m in await _readAccounts())
         BillAccount('${m['id']}', _providerOf(m), '${m['u']}'),

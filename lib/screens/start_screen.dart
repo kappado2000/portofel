@@ -7,6 +7,7 @@ import '../utils/card_styles.dart';
 import '../utils/formatters.dart';
 import 'bills_screen.dart';
 import 'home_screen.dart';
+import 'rent_screen.dart';
 
 /// Primul ecran după deblocare: alegerea între cele două părți ale
 /// aplicației, Cont (banii) și Facturi.
@@ -76,6 +77,18 @@ class StartScreen extends StatelessWidget {
                       ],
                     ),
                     onTap: () => _open(context, const BillsScreen()),
+                  ),
+                  const SizedBox(height: 16),
+                  _ChoiceCard(
+                    icon: Icons.home_work_outlined,
+                    title: 'Chirie',
+                    subtitle: 'Cheltuielile lunare, trimise pe WhatsApp',
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Colors.green.shade600, Colors.teal.shade700],
+                    ),
+                    onTap: () => _open(context, const RentListScreen()),
                   ),
                 ],
               ),
