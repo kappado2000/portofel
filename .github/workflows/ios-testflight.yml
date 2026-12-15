@@ -123,6 +123,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Apple cere SDK iOS 26+ (Xcode 26+); pe imaginile Intel implicitul e
+      # mai vechi, așa că se alege cel mai nou Xcode instalat.
+      - name: Select newest Xcode
+        run: |
+          ls -d /Applications/Xcode_*.app
+          XC=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -n1)
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+          MAJOR=$(xcodebuild -version | head -n1 | awk '{print $2}' | cut -d. -f1)
+          if [ "$MAJOR" -lt 26 ]; then echo "::error::Xcode 26+ lipsește pe acest runner ($XC)"; exit 1; fi
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.0'
