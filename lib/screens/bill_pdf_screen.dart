@@ -17,44 +17,104 @@ Future<String?> askEonMfaCode(
   String username,
 ) {
   final controller = TextEditingController();
-  final via = challenge.type == 'SMS' ? 'SMS' : 'email';
-  final to = challenge.recipient.isEmpty ? '' : ' la ${challenge.recipient}';
+  var busy = false;
+  String? status = challenge.error;
+  challenge.error = null;
   return showDialog<String>(
     context: context,
     barrierDismissible: false,
-    builder: (ctx) => AlertDialog(
-      title: const Text('Cod de verificare E.ON'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Pentru contul $username, E.ON a trimis un cod prin $via$to. '
-            'Introdu-l mai jos.',
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) {
+        final via = challenge.type == 'SMS' ? 'SMS' : 'email';
+        final to = challenge.recipient.isEmpty
+            ? ''
+            : ' la ${challenge.recipient}';
+
+        Future<void> resend(String type) async {
+          final send = challenge.resend;
+          if (send == null) return;
+          setState(() {
+            busy = true;
+            status = null;
+          });
+          try {
+            await send(type);
+            status = 'Cod nou trimis prin ${type == 'SMS' ? 'SMS' : 'email'}.';
+          } on BillFetchException catch (e) {
+            status = e.message;
+          } catch (_) {
+            status = 'Codul nu a putut fi retrimis.';
+          }
+          if (ctx.mounted) setState(() => busy = false);
+        }
+
+        return AlertDialog(
+          title: const Text('Cod de verificare E.ON'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Pentru contul $username, E.ON a trimis un cod prin '
+                '$via$to. Introdu-l imediat, expiră repede.',
+              ),
+              if (status != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  status!,
+                  style: TextStyle(
+                    color: status!.startsWith('Cod nou')
+                        ? Colors.green.shade700
+                        : Theme.of(ctx).colorScheme.error,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                autofillHints: const [AutofillHints.oneTimeCode],
+                decoration: const InputDecoration(
+                  labelText: 'Cod',
+                  border: OutlineInputBorder(),
+                ),
+                onSubmitted: (v) => Navigator.pop(ctx, v),
+              ),
+              if (challenge.resend != null) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : () => resend('SMS'),
+                      icon: const Icon(Icons.sms_outlined, size: 18),
+                      label: const Text('Retrimite SMS'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : () => resend('EMAIL'),
+                      icon: const Icon(Icons.email_outlined, size: 18),
+                      label: const Text('Prin email'),
+                    ),
+                  ],
+                ),
+              ],
+            ],
           ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: controller,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Cod',
-              border: OutlineInputBorder(),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Renunță'),
             ),
-            onSubmitted: (v) => Navigator.pop(ctx, v),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx),
-          child: const Text('Renunță'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(ctx, controller.text),
-          child: const Text('Continuă'),
-        ),
-      ],
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () => Navigator.pop(ctx, controller.text),
+              child: const Text('Continuă'),
+            ),
+          ],
+        );
+      },
     ),
   );
 }

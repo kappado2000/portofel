@@ -5,10 +5,24 @@ import 'bill_http.dart';
 
 /// E.ON cere un cod de verificare (email/SMS) pentru a finaliza logarea.
 class EonMfaRequired implements Exception {
-  final String uuid;
-  final String type;
-  final String recipient;
-  EonMfaRequired(this.uuid, this.type, this.recipient);
+  String uuid;
+  String type;
+  String recipient;
+  final String alternativeType;
+
+  /// Cere E.ON să retrimită codul prin `SMS` sau `EMAIL`. Setat de cine
+  /// gestionează logarea; `null` dacă retrimiterea nu e disponibilă.
+  Future<void> Function(String type)? resend;
+
+  /// Mesaj afișat în fereastra de cod (ex. „Cod respins”).
+  String? error;
+
+  EonMfaRequired(
+    this.uuid,
+    this.type,
+    this.recipient, {
+    this.alternativeType = 'SMS',
+  });
 }
 
 /// Preia facturile neachitate din contul E.ON Myline, prin API-ul folosit
@@ -69,47 +83,44 @@ class EonApi {
   }
 
   /// Aruncă [EonMfaRequired] dacă E.ON cere cod de verificare.
+  /// O singură încercare: încercările repetate blochează temporar contul
+  /// la E.ON (cod 6068).
   Future<void> login(String username, String password) async {
-    for (final rememberMe in const [true, false]) {
-      final resp = await _http.send(
-        'POST',
-        '$_base/users/v1/userauth/login',
-        headers: _headers,
-        body: {
-          'username': username,
-          'password': password,
-          'rememberMe': rememberMe,
-        },
-      );
-      final data = resp.map;
-      if (resp.status == 200) {
-        _applyToken(data);
-        if (_accessToken != null) return;
-        throw BillFetchException('E.ON: răspuns de logare fără token.');
-      }
-      final code = '${data['code'] ?? ''}';
-      if (resp.status == 400 && code == '6054') {
-        throw EonMfaRequired(
-          '${data['description'] ?? ''}',
-          '${data['secondFactorType'] ?? 'EMAIL'}'.toUpperCase(),
-          '${data['secondFactorRecipient'] ?? ''}',
-        );
-      }
-      // Unele conturi resping varianta cu rememberMe=true cu „Bad
-      // credentials”; se reîncearcă o dată fără.
-      if (resp.status == 400 && code == '6101' && rememberMe) continue;
-      if (code == '6101') {
-        throw BillFetchException(
-          'E.ON: autentificare eșuată. Verifică emailul și parola.',
-        );
-      }
-      throw BillFetchException(
-        'E.ON: autentificare eșuată (cod ${resp.status}'
-        '${code.isEmpty ? '' : ' / $code'}).',
+    final resp = await _http.send(
+      'POST',
+      '$_base/users/v1/userauth/login',
+      headers: _headers,
+      body: {'username': username, 'password': password, 'rememberMe': true},
+    );
+    final data = resp.map;
+    if (resp.status == 200) {
+      _applyToken(data);
+      if (_accessToken != null) return;
+      throw BillFetchException('E.ON: răspuns de logare fără token.');
+    }
+    final code = '${data['code'] ?? ''}';
+    if (code == '6054') {
+      throw EonMfaRequired(
+        '${data['description'] ?? ''}',
+        '${data['secondFactorType'] ?? 'EMAIL'}'.toUpperCase(),
+        '${data['secondFactorRecipient'] ?? ''}',
+        alternativeType: '${data['secondFactorAlternativeType'] ?? 'SMS'}'
+            .toUpperCase(),
       );
     }
+    throw BillFetchException(switch (code) {
+      '6101' => 'E.ON: emailul sau parola nu sunt corecte.',
+      '6068' =>
+        'E.ON: prea multe încercări de logare. Contul e blocat temporar; '
+            'reîncearcă peste câteva minute.',
+      _ =>
+        'E.ON: autentificare eșuată (cod ${resp.status}'
+            '${code.isEmpty ? '' : ' / $code'}).',
+    });
   }
 
+  /// Confirmă codul primit. Aruncă [BillFetchException] cu motivul dacă
+  /// E.ON îl respinge.
   Future<void> completeMfa(String uuid, String code) async {
     final resp = await _http.send(
       'POST',
@@ -121,7 +132,39 @@ class EonApi {
       _applyToken(resp.map);
       if (_accessToken != null) return;
     }
-    throw BillFetchException('E.ON: codul de verificare nu a fost acceptat.');
+    final data = resp.map;
+    final reason = '${data['description'] ?? data['message'] ?? ''}'.trim();
+    throw BillFetchException(
+      'Codul a fost respins (${resp.status}'
+      '${data['code'] == null ? '' : ' / ${data['code']}'})'
+      '${reason.isEmpty || reason.length > 80 ? '' : ': $reason'}.',
+    );
+  }
+
+  /// Cere E.ON să retrimită codul prin [type] (`SMS` sau `EMAIL`) și
+  /// actualizează [challenge] cu noul identificator/destinatar.
+  Future<void> resendMfa(EonMfaRequired challenge, String type) async {
+    final resp = await _http.send(
+      'POST',
+      '$_base/users/v1/second-factor-auth/resend-code',
+      headers: _headers,
+      body: {
+        'uuid': challenge.uuid,
+        'secondFactorValidity': null,
+        'type': type,
+        'action': 'AUTHORIZATION',
+        'recipient': null,
+      },
+    );
+    if (resp.status != 200) {
+      throw BillFetchException('E.ON nu a retrimis codul (${resp.status}).');
+    }
+    final data = resp.map;
+    final uuid = data['uuid'];
+    if (uuid != null && '$uuid'.isNotEmpty) challenge.uuid = '$uuid';
+    final to = data['recipient'];
+    challenge.type = type;
+    challenge.recipient = to == null ? '' : '$to';
   }
 
   Future<bool> _refresh() async {
@@ -130,7 +173,11 @@ class EonApi {
     final resp = await _http.send(
       'POST',
       '$_base/users/v1/userauth/refresh-token',
-      headers: {..._headers, 'Referer': 'https://www.eon.ro/myline/dashboard'},
+      headers: {
+        ..._headers,
+        'Referer': 'https://www.eon.ro/myline/dashboard',
+        'Authorization': 'Bearer $token',
+      },
       body: {'token': token},
     );
     final data = resp.map;

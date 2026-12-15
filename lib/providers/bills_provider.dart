@@ -833,9 +833,20 @@ class BillsProvider extends ChangeNotifier {
       try {
         result = await action(api);
       } on EonMfaRequired catch (challenge) {
-        final code = await askMfaCode(challenge, creds.$1);
-        if (code == null || code.trim().isEmpty) return null;
-        await api.completeMfa(challenge.uuid, code);
+        challenge.resend = (type) => api.resendMfa(challenge, type);
+        // Codul se poate reintroduce (sau retrimite) de câteva ori, fără o
+        // nouă logare cu parola, care ar bloca temporar contul.
+        for (var attempt = 1; ; attempt++) {
+          final code = await askMfaCode(challenge, creds.$1);
+          if (code == null || code.trim().isEmpty) return null;
+          try {
+            await api.completeMfa(challenge.uuid, code);
+            break;
+          } on BillFetchException catch (e) {
+            if (attempt >= 5) rethrow;
+            challenge.error = e.message;
+          }
+        }
         result = await action(api);
       }
       final session = api.exportSession();
