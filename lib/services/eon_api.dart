@@ -307,7 +307,10 @@ class EonApi {
           : item.containsKey('balanceValue')
           ? parseAmount(item['balanceValue'])
           : issued;
-      if (rest <= 0) return;
+      // Facturile de 0 lei (ex. consum compensat) se păstrează: contează la
+      // chirie. Se sar doar cele negative (credite) și cele deschise care
+      // între timp au fost achitate integral.
+      if (issued < 0 || (open && rest <= 0 && issued > 0)) return;
       final number = '${item['invoiceNumber'] ?? item['fiscalNumber'] ?? ''}'
           .trim();
       final id = Bill.buildId(

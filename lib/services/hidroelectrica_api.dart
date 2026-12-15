@@ -268,7 +268,7 @@ class HidroelectricaApi {
           if (identical(h, currentInHistory) && balance > 0) continue;
           final issued = parseBillDate(h['invoiceDate']);
           final amount = parseAmount(h['amount']);
-          if (issued == null || !issued.isAfter(from) || amount <= 0) continue;
+          if (issued == null || !issued.isAfter(from) || amount < 0) continue;
           final number = '${h['exbel'] ?? h['invoiceId'] ?? ''}'.trim();
           final id = Bill.buildId(
             BillProvider.hidroelectrica,
