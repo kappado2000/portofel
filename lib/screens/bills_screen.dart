@@ -567,7 +567,12 @@ class _BillsScreenState extends State<BillsScreen> {
               onPressed: provider.hasAnyAccount ? _refresh : null,
             ),
           IconButton(
-            icon: const Icon(Icons.history),
+            icon: Icon(
+              Icons.history,
+              color: provider.archivedBills(_page).isEmpty
+                  ? null
+                  : Colors.green.shade700,
+            ),
             tooltip: 'Istoric facturi achitate',
             onPressed: _openHistory,
           ),

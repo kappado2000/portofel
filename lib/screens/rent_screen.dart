@@ -848,7 +848,12 @@ class _RentScreenState extends State<RentScreen> {
               onPressed: provider.hasAnyAccount ? _refresh : null,
             ),
           IconButton(
-            icon: const Icon(Icons.history),
+            icon: Icon(
+              Icons.history,
+              color: provider.rentHistory(rent).isEmpty
+                  ? null
+                  : Colors.green.shade700,
+            ),
             tooltip: 'Istoricul chiriei',
             onPressed: () => Navigator.push(
               context,
