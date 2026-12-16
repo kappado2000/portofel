@@ -1,10 +1,15 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/account.dart';
 import '../models/bill.dart';
 import '../providers/bills_provider.dart';
+import '../services/bill_http.dart';
 import '../utils/card_styles.dart';
 import '../utils/formatters.dart';
 import 'bill_pdf_screen.dart';
@@ -100,6 +105,15 @@ class RentNote {
       for (final (e, value) in extraValues) '• ${e.name}: ${v(value)}',
     ];
   }
+
+  /// Facturile marcajelor afișate (gaz, curent), care se anexează la
+  /// trimitere, cu numele marcajului fiecăreia.
+  List<(String, Bill)> get attachments => [
+    if (rent.shows('gaz'))
+      for (final b in gas) (rent.label('gaz'), b),
+    if (rent.shows('curent'))
+      for (final b in power) (rent.label('curent'), b),
+  ];
 
   String get totalLine =>
       'Total cheltuieli întreținere, luna $monthName: ${_lei(total)}';
@@ -661,6 +675,7 @@ class _RentScreenState extends State<RentScreen> {
     );
     final ok = await _sendOnWhatsApp(note.message);
     if (!mounted) return;
+    setState(() => _textSentFor = note.issueMonth);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -670,6 +685,64 @@ class _RentScreenState extends State<RentScreen> {
         ),
       ),
     );
+  }
+
+  /// Luna al cărei text a fost deja trimis: abia apoi butonul facturilor
+  /// devine pasul principal.
+  DateTime? _textSentFor;
+  bool _sharing = false;
+
+  /// Pasul 2: descarcă PDF-urile facturilor anexate și deschide meniul de
+  /// partajare cu toate, ca să fie trimise în aceeași conversație.
+  Future<void> _sendInvoices(RentNote note, Rect? origin) async {
+    final provider = context.read<BillsProvider>();
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _sharing = true);
+    final files = <XFile>[];
+    final failed = <String>[];
+    try {
+      final dir = await Directory(
+        '${(await getTemporaryDirectory()).path}/facturi_chirie',
+      ).create(recursive: true);
+      for (final (label, bill) in note.attachments) {
+        try {
+          final pdf = await provider.fetchPdf(
+            bill,
+            askMfaCode: (challenge, username) => mounted
+                ? askEonMfaCode(context, challenge, username)
+                : Future.value(),
+          );
+          final nr = bill.invoiceNumber.isEmpty
+              ? bill.id.hashCode.toString()
+              : bill.invoiceNumber.replaceAll(RegExp(r'[^A-Za-z0-9-]'), '_');
+          final file = File('${dir.path}/${label}_${note.monthName}_$nr.pdf');
+          await file.writeAsBytes(pdf);
+          files.add(XFile(file.path, mimeType: 'application/pdf'));
+        } on BillFetchException {
+          failed.add(label.toLowerCase());
+        } catch (_) {
+          failed.add(label.toLowerCase());
+        }
+      }
+      if (files.isNotEmpty) {
+        await Share.shareXFiles(
+          files,
+          subject: 'Facturi ${note.monthName}',
+          sharePositionOrigin: origin,
+        );
+      }
+      if (failed.isNotEmpty) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              'Nu am putut descărca factura pentru ${failed.join(', ')}.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
   }
 
   @override
@@ -983,6 +1056,38 @@ class _RentScreenState extends State<RentScreen> {
               ),
             ),
           ],
+          if (note.attachments.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text('Facturi anexate', style: textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Card(
+              child: Column(
+                children: [
+                  for (final (label, bill) in note.attachments)
+                    ListTile(
+                      leading: const Icon(Icons.picture_as_pdf_outlined),
+                      title: Text(
+                        '$label · ${billProviderLabel(bill.provider)}',
+                      ),
+                      subtitle: Text(
+                        [
+                          if (bill.invoiceNumber.isNotEmpty)
+                            'Nr. ${bill.invoiceNumber}',
+                          ?(bill.issueDate == null
+                              ? null
+                              : dateFormat.format(bill.issueDate!)),
+                        ].join(' · '),
+                      ),
+                      trailing: Text(
+                        _lei(bill.amount),
+                        style: textTheme.titleSmall,
+                      ),
+                      onTap: () => openBillPdf(context, bill),
+                    ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 20),
           FilledButton.icon(
             style: FilledButton.styleFrom(
@@ -992,8 +1097,67 @@ class _RentScreenState extends State<RentScreen> {
             ),
             onPressed: () => _send(note),
             icon: const Icon(Icons.send),
-            label: const Text('Trimite cheltuielile pe WhatsApp'),
+            label: Text(
+              note.attachments.isEmpty
+                  ? 'Trimite cheltuielile pe WhatsApp'
+                  : '1. Trimite cheltuielile pe WhatsApp',
+            ),
           ),
+          if (note.attachments.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Builder(
+              builder: (btnContext) {
+                final sent = _textSentFor == _issueMonth;
+                final label = Text(
+                  '2. Trimite și facturile (${note.attachments.length})',
+                );
+                final icon = _sharing
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.attach_file);
+                void onPressed() {
+                  final box = btnContext.findRenderObject() as RenderBox?;
+                  _sendInvoices(
+                    note,
+                    box == null
+                        ? null
+                        : box.localToGlobal(Offset.zero) & box.size,
+                  );
+                }
+
+                final style = ButtonStyle(
+                  padding: const WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(vertical: 14),
+                  ),
+                );
+                return sent
+                    ? FilledButton.icon(
+                        style: style,
+                        onPressed: _sharing ? null : onPressed,
+                        icon: icon,
+                        label: label,
+                      )
+                    : OutlinedButton.icon(
+                        style: style,
+                        onPressed: _sharing ? null : onPressed,
+                        icon: icon,
+                        label: label,
+                      );
+              },
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'După text, apasă aici și alege aceeași conversație în '
+              'WhatsApp.',
+              textAlign: TextAlign.center,
+              style: textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
         ],
       ),
     );
