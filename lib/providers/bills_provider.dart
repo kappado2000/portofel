@@ -87,6 +87,20 @@ class Rent {
   /// Marcajele adăugate de utilizator, în ordinea afișării.
   final List<RentExtra> extras;
 
+  /// Numele date de utilizator marcajelor de bază ([builtinItems] → nume).
+  final Map<String, String> labels;
+
+  /// Marcajele de bază șterse de utilizator.
+  final Set<String> removed;
+
+  /// Marcajele de bază ale oricărei chirii, cu numele lor implicite.
+  static const builtinItems = {
+    'gunoi': 'Gunoiul',
+    'intretinere': 'Întreținere',
+    'gaz': 'Gaz',
+    'curent': 'Curent',
+  };
+
   const Rent({
     required this.id,
     required this.name,
@@ -95,7 +109,14 @@ class Rent {
     this.locations = const {},
     this.match,
     this.extras = const [],
+    this.labels = const {},
+    this.removed = const {},
   });
+
+  /// Numele afișat al marcajului de bază [item].
+  String label(String item) => labels[item] ?? builtinItems[item] ?? item;
+
+  bool shows(String item) => !removed.contains(item);
 
   Rent copyWith({
     String? name,
@@ -103,6 +124,8 @@ class Rent {
     String? garbageNote,
     Map<String, String>? locations,
     List<RentExtra>? extras,
+    Map<String, String>? labels,
+    Set<String>? removed,
   }) => Rent(
     id: id,
     name: name ?? this.name,
@@ -111,6 +134,8 @@ class Rent {
     locations: locations ?? this.locations,
     match: match,
     extras: extras ?? this.extras,
+    labels: labels ?? this.labels,
+    removed: removed ?? this.removed,
   );
 
   Map<String, dynamic> toMap() => {
@@ -121,6 +146,8 @@ class Rent {
     'locations': locations,
     'match': match,
     'extras': [for (final e in extras) e.toMap()],
+    'labels': labels,
+    'removed': removed.toList(),
   };
 
   factory Rent.fromMap(Map m) => Rent(
@@ -139,6 +166,14 @@ class Rent {
         for (final e in (m['extras'] as List).whereType<Map>())
           RentExtra.fromMap(e),
     ],
+    labels: {
+      if (m['labels'] is Map)
+        for (final e in (m['labels'] as Map).entries) '${e.key}': '${e.value}',
+    },
+    removed: {
+      if (m['removed'] is List)
+        for (final e in m['removed'] as List) '$e',
+    },
   );
 }
 

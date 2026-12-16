@@ -75,11 +75,13 @@ class RentNote {
   double? get gasTotal => _sum(gas);
   double? get powerTotal => _sum(power);
 
+  double _if(String item, double? v) => rent.shows(item) ? (v ?? 0) : 0;
+
   double get total =>
-      rent.garbage +
-      (intretinere ?? 0) +
-      (gasTotal ?? 0) +
-      (powerTotal ?? 0) +
+      _if('gunoi', rent.garbage) +
+      _if('intretinere', intretinere) +
+      _if('gaz', gasTotal) +
+      _if('curent', powerTotal) +
       extraValues.fold<double>(0, (s, e) => s + (e.$2 ?? 0));
 
   String get title => 'Cheltuieli luna $monthName';
@@ -87,11 +89,14 @@ class RentNote {
   List<String> get lines {
     String v(double? x) => x == null ? 'încă nedisponibil' : _lei(x);
     return [
-      '• Gunoiul: ${rent.garbageNote.isEmpty ? '' : '${rent.garbageNote} = '}'
-          '${_lei(rent.garbage)}',
-      '• Întreținere: ${v(intretinere)}',
-      '• Gaz: ${v(gasTotal)}',
-      '• Curent: ${v(powerTotal)}',
+      if (rent.shows('gunoi'))
+        '• ${rent.label('gunoi')}: '
+            '${rent.garbageNote.isEmpty ? '' : '${rent.garbageNote} = '}'
+            '${_lei(rent.garbage)}',
+      if (rent.shows('intretinere'))
+        '• ${rent.label('intretinere')}: ${v(intretinere)}',
+      if (rent.shows('gaz')) '• ${rent.label('gaz')}: ${v(gasTotal)}',
+      if (rent.shows('curent')) '• ${rent.label('curent')}: ${v(powerTotal)}',
       for (final (e, value) in extraValues) '• ${e.name}: ${v(value)}',
     ];
   }
@@ -368,7 +373,7 @@ class _RentScreenState extends State<RentScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Gunoiul'),
+        title: Text(rent.label('gunoi')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -457,25 +462,153 @@ class _RentScreenState extends State<RentScreen> {
     if (code != null) await provider.setRentLocation(rent, p, code);
   }
 
-  Future<void> _pickExtraToEdit(Rent rent) async {
-    if (rent.extras.isEmpty) {
-      await _editExtra(rent);
-      return;
-    }
-    final extra = await showDialog<RentExtra>(
+  /// Meniul unui marcaj: acțiunile date, fiecare cu iconiță și text.
+  Future<void> _actions(
+    String title,
+    List<(IconData, String, Future<void> Function())> options,
+  ) async {
+    final chosen = await showModalBottomSheet<int>(
       context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text('Ce marcaj modifici?'),
-        children: [
-          for (final e in rent.extras)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, e),
-              child: Text(e.name),
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Text(title, style: Theme.of(ctx).textTheme.titleLarge),
             ),
+            for (final (i, (icon, label, _)) in options.indexed)
+              ListTile(
+                leading: Icon(
+                  icon,
+                  color: icon == Icons.delete_outline
+                      ? Theme.of(ctx).colorScheme.error
+                      : null,
+                ),
+                title: Text(label),
+                onTap: () => Navigator.pop(ctx, i),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (chosen != null && mounted) await options[chosen].$3();
+  }
+
+  /// Opțiunile unui marcaj de bază: [extra] (ex. modifică suma), apoi
+  /// redenumire și ștergere.
+  Future<void> _builtinMenu(
+    Rent rent,
+    String item,
+    List<(IconData, String, Future<void> Function())> extra,
+  ) => _actions(rent.label(item), [
+    ...extra,
+    (
+      Icons.drive_file_rename_outline,
+      'Redenumește',
+      () => _renameItem(rent, item),
+    ),
+    (Icons.delete_outline, 'Șterge marcajul', () => _removeItem(rent, item)),
+  ]);
+
+  Future<void> _renameItem(Rent rent, String item) async {
+    final provider = context.read<BillsProvider>();
+    final name = await _askText(
+      context,
+      'Redenumește marcajul',
+      'Nume',
+      initial: rent.label(item),
+    );
+    if (name == null) return;
+    final labels = Map.of(rent.labels);
+    final clean = name.trim();
+    if (clean.isEmpty || clean == Rent.builtinItems[item]) {
+      labels.remove(item);
+    } else {
+      labels[item] = clean;
+    }
+    await provider.updateRent(rent.copyWith(labels: labels));
+  }
+
+  Future<void> _removeItem(Rent rent, String item) async {
+    final provider = context.read<BillsProvider>();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Ștergi marcajul „${rent.label(item)}”?'),
+        content: const Text(
+          'Nu mai apare în notă și nu intră în total. Îl poți pune la loc '
+          'din „Adaugă marcaj”.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Renunță'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Șterge'),
+          ),
         ],
       ),
     );
-    if (extra != null) await _editExtra(rent, extra: extra);
+    if (ok != true) return;
+    await provider.updateRent(rent.copyWith(removed: {...rent.removed, item}));
+  }
+
+  Future<void> _deleteExtra(Rent rent, RentExtra extra) async {
+    final provider = context.read<BillsProvider>();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Ștergi marcajul „${extra.name}”?'),
+        content: const Text('Nu mai apare în notă și nu intră în total.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Renunță'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Șterge'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await provider.updateRent(
+      rent.copyWith(
+        extras: [
+          for (final e in rent.extras)
+            if (e.id != extra.id) e,
+        ],
+      ),
+    );
+  }
+
+  /// „Adaugă marcaj”: un marcaj nou sau, dacă au fost șterse, unul de bază
+  /// pus la loc.
+  Future<void> _addItem(Rent rent) async {
+    final gone = [
+      for (final item in Rent.builtinItems.keys)
+        if (!rent.shows(item)) item,
+    ];
+    if (gone.isEmpty) return _editExtra(rent);
+    final provider = context.read<BillsProvider>();
+    await _actions('Adaugă marcaj', [
+      (Icons.add, 'Marcaj nou', () => _editExtra(rent)),
+      for (final item in gone)
+        (
+          Icons.restore,
+          'Pune la loc: ${rent.label(item)}',
+          () => provider.updateRent(
+            rent.copyWith(removed: {...rent.removed}..remove(item)),
+          ),
+        ),
+    ]);
   }
 
   Future<void> _rename(Rent rent) async {
@@ -549,9 +682,12 @@ class _RentScreenState extends State<RentScreen> {
     final textTheme = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final missing = [
-      if (note.intretinere == null) 'întreținerea',
-      if (note.gasTotal == null) 'gazul',
-      if (note.powerTotal == null) 'curentul',
+      if (rent.shows('intretinere') && note.intretinere == null)
+        rent.label('intretinere').toLowerCase(),
+      if (rent.shows('gaz') && note.gasTotal == null)
+        rent.label('gaz').toLowerCase(),
+      if (rent.shows('curent') && note.powerTotal == null)
+        rent.label('curent').toLowerCase(),
       for (final (e, v) in note.extraValues)
         if (v == null) e.name.toLowerCase(),
     ];
@@ -654,7 +790,6 @@ class _RentScreenState extends State<RentScreen> {
               'power' => _chooseAddress(rent, BillProvider.hidroelectrica),
               'ebloc' => _chooseAddress(rent, BillProvider.ebloc),
               'rename' => _rename(rent),
-              'extras' => _pickExtraToEdit(rent),
               _ => _delete(rent),
             },
             itemBuilder: (_) => const [
@@ -667,7 +802,6 @@ class _RentScreenState extends State<RentScreen> {
                 value: 'ebloc',
                 child: Text('Apartamentul din e-bloc'),
               ),
-              PopupMenuItem(value: 'extras', child: Text('Modifică marcajele')),
               PopupMenuItem(value: 'rename', child: Text('Redenumește')),
               PopupMenuItem(value: 'delete', child: Text('Șterge chiria')),
             ],
@@ -707,64 +841,118 @@ class _RentScreenState extends State<RentScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  item(
-                    'Gunoiul',
-                    _lei(rent.garbage),
-                    detail: rent.garbageNote.isEmpty ? null : rent.garbageNote,
-                    onTap: () => _editGarbage(rent),
-                  ),
-                  item(
-                    'Întreținere',
-                    note.intretinere == null
-                        ? 'de completat'
-                        : _lei(note.intretinere!),
-                    detail: note.intretinereManual
-                        ? 'trecută manual'
-                        : note.ebloc.isNotEmpty
-                        ? 'din e-bloc · apasă ca s-o înlocuiești'
-                        : provider.rentLocationKey(rent, BillProvider.ebloc) ==
-                              null
-                        ? null
-                        : 'lista din e-bloc nu e publicată încă',
-                    onTap: () => _editIntretinere(note),
-                    pending: note.intretinere == null,
-                  ),
-                  item(
-                    'Gaz',
-                    billValue(note.gasTotal),
-                    detail: [
-                      'E.ON',
-                      ?place(BillProvider.eon),
-                      issued,
-                    ].join(' · '),
-                    pending: note.gasTotal == null,
-                  ),
-                  item(
-                    'Curent',
-                    billValue(note.powerTotal),
-                    detail: [
-                      'Hidroelectrica',
-                      ?place(BillProvider.hidroelectrica),
-                      issued,
-                    ].join(' · '),
-                    pending: note.powerTotal == null,
-                  ),
+                  if (rent.shows('gunoi'))
+                    item(
+                      rent.label('gunoi'),
+                      _lei(rent.garbage),
+                      detail: rent.garbageNote.isEmpty
+                          ? null
+                          : rent.garbageNote,
+                      onTap: () => _builtinMenu(rent, 'gunoi', [
+                        (
+                          Icons.edit_outlined,
+                          'Modifică suma',
+                          () => _editGarbage(rent),
+                        ),
+                      ]),
+                    ),
+                  if (rent.shows('intretinere'))
+                    item(
+                      rent.label('intretinere'),
+                      note.intretinere == null
+                          ? 'de completat'
+                          : _lei(note.intretinere!),
+                      detail: note.intretinereManual
+                          ? 'trecută manual'
+                          : note.ebloc.isNotEmpty
+                          ? 'din e-bloc'
+                          : provider.rentLocationKey(
+                                  rent,
+                                  BillProvider.ebloc,
+                                ) ==
+                                null
+                          ? null
+                          : 'lista din e-bloc nu e publicată încă',
+                      onTap: () => _builtinMenu(rent, 'intretinere', [
+                        (
+                          Icons.edit_outlined,
+                          'Modifică suma lunii',
+                          () => _editIntretinere(note),
+                        ),
+                        (
+                          Icons.apartment_outlined,
+                          'Apartamentul din e-bloc',
+                          () => _chooseAddress(rent, BillProvider.ebloc),
+                        ),
+                      ]),
+                      pending: note.intretinere == null,
+                    ),
+                  if (rent.shows('gaz'))
+                    item(
+                      rent.label('gaz'),
+                      billValue(note.gasTotal),
+                      detail: [
+                        'E.ON',
+                        ?place(BillProvider.eon),
+                        issued,
+                      ].join(' · '),
+                      onTap: () => _builtinMenu(rent, 'gaz', [
+                        (
+                          Icons.place_outlined,
+                          'Adresa pentru gaz',
+                          () => _chooseAddress(rent, BillProvider.eon),
+                        ),
+                      ]),
+                      pending: note.gasTotal == null,
+                    ),
+                  if (rent.shows('curent'))
+                    item(
+                      rent.label('curent'),
+                      billValue(note.powerTotal),
+                      detail: [
+                        'Hidroelectrica',
+                        ?place(BillProvider.hidroelectrica),
+                        issued,
+                      ].join(' · '),
+                      onTap: () => _builtinMenu(rent, 'curent', [
+                        (
+                          Icons.place_outlined,
+                          'Adresa pentru curent',
+                          () =>
+                              _chooseAddress(rent, BillProvider.hidroelectrica),
+                        ),
+                      ]),
+                      pending: note.powerTotal == null,
+                    ),
                   for (final (e, value) in note.extraValues)
                     item(
                       e.name,
                       value == null ? 'de completat' : _lei(value),
-                      detail: e.fixed != null
-                          ? 'sumă fixă — apasă ca s-o schimbi'
-                          : null,
-                      onTap: () => e.fixed != null
-                          ? _editExtra(rent, extra: e)
-                          : _editExtraValue(note, e),
+                      detail: e.fixed != null ? 'sumă fixă' : null,
+                      onTap: () => _actions(e.name, [
+                        if (e.fixed == null)
+                          (
+                            Icons.edit_outlined,
+                            'Modifică suma lunii',
+                            () => _editExtraValue(note, e),
+                          ),
+                        (
+                          Icons.tune,
+                          'Modifică marcajul (nume, sumă fixă)',
+                          () => _editExtra(rent, extra: e),
+                        ),
+                        (
+                          Icons.delete_outline,
+                          'Șterge marcajul',
+                          () => _deleteExtra(rent, e),
+                        ),
+                      ]),
                       pending: value == null,
                     ),
                   Align(
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
-                      onPressed: () => _editExtra(rent),
+                      onPressed: () => _addItem(rent),
                       icon: const Icon(Icons.add),
                       label: const Text('Adaugă marcaj'),
                     ),

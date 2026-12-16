@@ -119,6 +119,24 @@ void main() {
     expect(back.extras.last.fixed, isNull);
   });
 
+  test('Rent keeps renamed and removed base items', () {
+    const rent = Rent(
+      id: 'r1',
+      name: 'Chirie',
+      labels: {'gaz': 'Gaz metan'},
+      removed: {'gunoi'},
+    );
+    final back = Rent.fromMap(rent.toMap());
+    expect(back.label('gaz'), 'Gaz metan');
+    expect(back.label('curent'), 'Curent');
+    expect(back.shows('gunoi'), isFalse);
+    expect(back.shows('intretinere'), isTrue);
+    // Chiriile salvate înainte nu au câmpurile noi.
+    final old = Rent.fromMap({'id': 'x', 'name': 'Veche'});
+    expect(old.removed, isEmpty);
+    expect(old.label('gunoi'), 'Gunoiul');
+  });
+
   test('EblocApi.parseMonth reads the list month formats', () {
     expect(EblocApi.parseMonth('2026-11'), DateTime(2026, 11));
     expect(EblocApi.parseMonth('202611'), DateTime(2026, 11));
