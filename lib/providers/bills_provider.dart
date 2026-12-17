@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 import '../models/bill.dart';
 import '../services/bill_http.dart';
 import '../services/electrica_api.dart';
+import '../services/aquaserv_api.dart';
 import '../services/digi_api.dart';
 import '../services/ebloc_api.dart';
 import '../services/eon_api.dart';
@@ -900,6 +901,7 @@ class BillsProvider extends ChangeNotifier {
               creds,
               askMfaCode,
             ),
+            BillProvider.aquaserv => await _fetchAquaserv(creds),
           };
           if (fetched == null) {
             _errors[account.id] =
@@ -955,6 +957,23 @@ class BillsProvider extends ChangeNotifier {
         since: _sinceFor(BillProvider.electrica),
         sinceDefault: _sinceDefault,
         skip: _skipFor(BillProvider.electrica),
+      );
+      return (bills, api.locations);
+    } finally {
+      api.close();
+    }
+  }
+
+  Future<(List<Bill>, Map<String, String>)> _fetchAquaserv(
+    (String, String) creds,
+  ) async {
+    final api = AquaservApi();
+    try {
+      await api.login(creds.$1, creds.$2);
+      final bills = api.fetchOpenBills(
+        since: _sinceFor(BillProvider.aquaserv),
+        sinceDefault: _sinceDefault,
+        skip: _skipFor(BillProvider.aquaserv),
       );
       return (bills, api.locations);
     } finally {
@@ -1128,6 +1147,14 @@ class BillsProvider extends ChangeNotifier {
         } catch (_) {
           // Jurnalul e opțional.
         }
+      }
+    } else if (bill.provider == BillProvider.aquaserv) {
+      final api = AquaservApi();
+      try {
+        await api.login(creds.$1, creds.$2);
+        pdf = await api.fetchInvoicePdf(bill.contractCode, bill.invoiceNumber);
+      } finally {
+        api.close();
       }
     } else if (bill.provider == BillProvider.digi) {
       pdf = await _withDigi<Uint8List?>(

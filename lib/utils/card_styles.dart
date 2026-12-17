@@ -56,6 +56,7 @@ ColorScheme billProviderScheme(BuildContext context, BillProvider provider) =>
         BillProvider.electrica => const Color(0xFF2E7D32),
         BillProvider.ebloc => const Color(0xFF6A1B9A),
         BillProvider.digi => const Color(0xFF00838F),
+        BillProvider.aquaserv => const Color(0xFF0288D1),
       },
       brightness: Theme.of(context).brightness,
     );
@@ -137,6 +138,20 @@ BillCardColors billCardColors(BuildContext context, BillProvider provider) {
               Colors.white,
               Color(0xFFDDF3F5),
               Color(0xFFB8E5EA),
+            ),
+    BillProvider.aquaserv =>
+      dark
+          ? const BillCardColors(
+              Color(0xFF0277BD),
+              Colors.white,
+              Color(0xFF102A3A),
+              Color(0xFF173F57),
+            )
+          : const BillCardColors(
+              Color(0xFF0277BD),
+              Colors.white,
+              Color(0xFFDDF1FC),
+              Color(0xFFB9E2F8),
             ),
     BillProvider.ebloc =>
       dark
