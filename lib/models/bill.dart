@@ -1,10 +1,11 @@
-enum BillProvider { hidroelectrica, eon, electrica, ebloc }
+enum BillProvider { hidroelectrica, eon, electrica, ebloc, digi }
 
 String billProviderLabel(BillProvider p) => switch (p) {
   BillProvider.hidroelectrica => 'Hidroelectrica',
   BillProvider.eon => 'E.ON',
   BillProvider.electrica => 'Electrica',
   BillProvider.ebloc => 'e-bloc',
+  BillProvider.digi => 'Digi',
 };
 
 /// O factură preluată de la un furnizor. [amount] e valoarea facturii;

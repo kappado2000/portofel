@@ -12,6 +12,49 @@ class BillFetchException implements Exception {
   String toString() => message;
 }
 
+/// Furnizorul cere un cod de verificare (email/SMS) pentru a finaliza
+/// logarea (E.ON, Digi).
+class MfaRequired implements Exception {
+  /// Identificatorul cererii de cod (E.ON: uuid; Digi: metoda aleasă).
+  String uuid;
+  String type;
+  String recipient;
+  final String alternativeType;
+
+  /// Numele furnizorului, afișat în fereastra de cod.
+  final String provider;
+
+  /// Cere furnizorului să retrimită codul prin `SMS` sau `EMAIL`. Setat de
+  /// cine gestionează logarea; `null` dacă retrimiterea nu e disponibilă.
+  Future<void> Function(String type)? resend;
+
+  /// Mesaj afișat în fereastra de cod (ex. „Cod respins”).
+  String? error;
+
+  MfaRequired(
+    this.uuid,
+    this.type,
+    this.recipient, {
+    this.alternativeType = 'SMS',
+    this.provider = 'E.ON',
+  });
+}
+
+/// Un furnizor cu sesiune salvată și logare cu cod de verificare (E.ON,
+/// Digi): sesiunea se reîncarcă, iar la nevoie se cere codul.
+abstract interface class MfaSessionApi {
+  /// `false` în fundal: fără logare nouă (ar trimite un cod).
+  set allowLogin(bool value);
+  void restoreSession(Map<String, dynamic>? session);
+  Map<String, dynamic>? exportSession();
+
+  /// Pornește trimiterea codului, dacă furnizorul nu l-a trimis deja.
+  Future<void> startMfa(MfaRequired challenge);
+  Future<void> resendMfa(MfaRequired challenge, String type);
+  Future<void> completeMfa(String uuid, String code);
+  void close();
+}
+
 class JsonResponse {
   final int status;
   final dynamic body;

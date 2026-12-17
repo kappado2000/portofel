@@ -3,33 +3,15 @@ import 'dart:typed_data';
 import '../models/bill.dart';
 import 'bill_http.dart';
 
-/// E.ON cere un cod de verificare (email/SMS) pentru a finaliza logarea.
-class EonMfaRequired implements Exception {
-  String uuid;
-  String type;
-  String recipient;
-  final String alternativeType;
-
-  /// Cere E.ON să retrimită codul prin `SMS` sau `EMAIL`. Setat de cine
-  /// gestionează logarea; `null` dacă retrimiterea nu e disponibilă.
-  Future<void> Function(String type)? resend;
-
-  /// Mesaj afișat în fereastra de cod (ex. „Cod respins”).
-  String? error;
-
-  EonMfaRequired(
-    this.uuid,
-    this.type,
-    this.recipient, {
-    this.alternativeType = 'SMS',
-  });
-}
-
 /// Preia facturile neachitate din contul E.ON Myline, prin API-ul folosit
 /// de portalul lor web. Sesiunea (token + cookie-uri) se poate salva cu
 /// [exportSession] și reîncărca cu [restoreSession], ca să nu fie cerut
 /// codul de verificare la fiecare actualizare.
-class EonApi {
+class EonApi implements MfaSessionApi {
+  /// E.ON trimite singur codul la logare.
+  @override
+  Future<void> startMfa(MfaRequired challenge) async {}
+
   static const _base = 'https://api2.eon.ro';
   static const _headers = {
     'Accept': 'application/json, text/plain, */*',
@@ -46,6 +28,7 @@ class EonApi {
 
   /// `false` în fundal: fără logare cu parola (E.ON ar trimite un cod prin
   /// SMS); merge doar cu sesiunea salvată.
+  @override
   bool allowLogin = true;
   String? _accessToken;
   DateTime? _expiresAt;
@@ -56,6 +39,7 @@ class EonApi {
 
   bool get hasSession => _accessToken != null;
 
+  @override
   Map<String, dynamic>? exportSession() => _accessToken == null
       ? null
       : {
@@ -64,6 +48,7 @@ class EonApi {
           'cookies': Map<String, String>.from(_http.cookies),
         };
 
+  @override
   void restoreSession(Map<String, dynamic>? session) {
     if (session == null) return;
     _accessToken = session['accessToken'] as String?;
@@ -86,7 +71,7 @@ class EonApi {
     _expiresAt = DateTime.now().add(Duration(seconds: seconds));
   }
 
-  /// Aruncă [EonMfaRequired] dacă E.ON cere cod de verificare.
+  /// Aruncă [MfaRequired] dacă E.ON cere cod de verificare.
   /// O singură încercare: încercările repetate blochează temporar contul
   /// la E.ON (cod 6068).
   Future<void> login(String username, String password) async {
@@ -109,7 +94,7 @@ class EonApi {
     }
     final code = '${data['code'] ?? ''}';
     if (code == '6054') {
-      throw EonMfaRequired(
+      throw MfaRequired(
         '${data['description'] ?? ''}',
         '${data['secondFactorType'] ?? 'EMAIL'}'.toUpperCase(),
         '${data['secondFactorRecipient'] ?? ''}',
@@ -130,6 +115,7 @@ class EonApi {
 
   /// Confirmă codul primit. Aruncă [BillFetchException] cu motivul dacă
   /// E.ON îl respinge.
+  @override
   Future<void> completeMfa(String uuid, String code) async {
     final resp = await _http.send(
       'POST',
@@ -152,7 +138,8 @@ class EonApi {
 
   /// Cere E.ON să retrimită codul prin [type] (`SMS` sau `EMAIL`) și
   /// actualizează [challenge] cu noul identificator/destinatar.
-  Future<void> resendMfa(EonMfaRequired challenge, String type) async {
+  @override
+  Future<void> resendMfa(MfaRequired challenge, String type) async {
     final resp = await _http.send(
       'POST',
       '$_base/users/v1/second-factor-auth/resend-code',
@@ -198,7 +185,7 @@ class EonApi {
   }
 
   /// Asigură o sesiune validă: token salvat, apoi reînnoire, apoi logare
-  /// completă (care poate arunca [EonMfaRequired]).
+  /// completă (care poate arunca [MfaRequired]).
   Future<void> ensureSession(String username, String password) async {
     final exp = _expiresAt;
     if (_accessToken != null &&
@@ -401,7 +388,7 @@ class EonApi {
   }
 
   /// PDF-ul unei facturi, sau `null` dacă E.ON nu îl oferă. Poate arunca
-  /// [EonMfaRequired] dacă sesiunea a expirat.
+  /// [MfaRequired] dacă sesiunea a expirat.
   Future<Uint8List?> fetchInvoicePdf(
     String invoiceNumber,
     String username,
@@ -416,6 +403,7 @@ class EonApi {
     return resp.status == 200 ? findPdf(resp) : null;
   }
 
+  @override
   void close() => _http.close();
 
   static List<Map> _asList(dynamic body) {

@@ -6,7 +6,7 @@ import '../services/overdue_notifier.dart';
 import '../models/account.dart';
 import '../models/bill.dart';
 import '../providers/bills_provider.dart';
-import '../services/eon_api.dart';
+import '../services/bill_http.dart';
 import '../utils/card_styles.dart';
 import '../utils/formatters.dart';
 import '../widgets/bill_index_badge.dart';
@@ -44,7 +44,7 @@ class _BillsScreenState extends State<BillsScreen> {
   Future<void> _refresh() =>
       context.read<BillsProvider>().refresh(askMfaCode: _askMfaCode);
 
-  Future<String?> _askMfaCode(EonMfaRequired challenge, String username) async {
+  Future<String?> _askMfaCode(MfaRequired challenge, String username) async {
     if (!mounted) return null;
     return askEonMfaCode(context, challenge, username);
   }
@@ -83,6 +83,7 @@ class _BillsScreenState extends State<BillsScreen> {
                     BillProvider.eon => 'Email Myline',
                     BillProvider.electrica => 'Email MyElectrica',
                     BillProvider.ebloc => 'Utilizator e-bloc',
+                    BillProvider.digi => 'Email cont Digi',
                   },
                   border: const OutlineInputBorder(),
                 ),

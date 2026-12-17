@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 import '../models/bill.dart';
 import '../services/bill_http.dart';
 import '../services/electrica_api.dart';
+import '../services/digi_api.dart';
 import '../services/ebloc_api.dart';
 import '../services/eon_api.dart';
 import '../services/hidroelectrica_api.dart';
@@ -19,7 +20,7 @@ import '../services/overdue_notifier.dart';
 /// Cere utilizatorului codul de verificare trimis de E.ON pentru contul
 /// [username]. Întoarce `null` dacă utilizatorul renunță.
 typedef MfaCodePrompt = Future<String?> Function(
-  EonMfaRequired challenge,
+  MfaRequired challenge,
   String username,
 );
 
@@ -894,6 +895,11 @@ class BillsProvider extends ChangeNotifier {
             BillProvider.eon => await _fetchEon(account.id, creds, askMfaCode),
             BillProvider.electrica => await _fetchElectrica(creds),
             BillProvider.ebloc => await _fetchEbloc(creds),
+            BillProvider.digi => await _fetchDigi(
+              account.id,
+              creds,
+              askMfaCode,
+            ),
           };
           if (fetched == null) {
             _errors[account.id] =
@@ -979,8 +985,25 @@ class BillsProvider extends ChangeNotifier {
     (String, String) creds,
     MfaCodePrompt askMfaCode,
     Future<T> Function(EonApi api) action,
+  ) => _withSession(accountId, creds, askMfaCode, EonApi(), action);
+
+  Future<T?> _withDigi<T>(
+    String accountId,
+    (String, String) creds,
+    MfaCodePrompt askMfaCode,
+    Future<T> Function(DigiApi api) action,
+  ) => _withSession(accountId, creds, askMfaCode, DigiApi(), action);
+
+  /// Sesiune salvată + cod de verificare la nevoie, pentru [api] (E.ON,
+  /// Digi). Întoarce `null` dacă utilizatorul renunță la cod.
+  Future<T?> _withSession<A extends MfaSessionApi, T>(
+    String accountId,
+    (String, String) creds,
+    MfaCodePrompt askMfaCode,
+    A api,
+    Future<T> Function(A api) action,
   ) async {
-    final api = EonApi()..allowLogin = !_background;
+    api.allowLogin = !_background;
     try {
       try {
         final raw = await _storage.read(key: _sessionKey(accountId));
@@ -993,8 +1016,9 @@ class BillsProvider extends ChangeNotifier {
       T result;
       try {
         result = await action(api);
-      } on EonMfaRequired catch (challenge) {
+      } on MfaRequired catch (challenge) {
         challenge.resend = (type) => api.resendMfa(challenge, type);
+        await api.startMfa(challenge);
         // Codul se poate reintroduce (sau retrimite) de câteva ori, fără o
         // nouă logare cu parola, care ar bloca temporar contul.
         for (var attempt = 1; ; attempt++) {
@@ -1031,6 +1055,25 @@ class BillsProvider extends ChangeNotifier {
     final since = _sinceFor(BillProvider.eon);
     final skip = _skipFor(BillProvider.eon);
     return _withEon(accountId, creds, askMfaCode, (api) async {
+      final bills = await api.fetchOpenBills(
+        creds.$1,
+        creds.$2,
+        since: since,
+        sinceDefault: _sinceDefault,
+        skip: skip,
+      );
+      return (bills, api.locations);
+    });
+  }
+
+  Future<(List<Bill>, Map<String, String>)?> _fetchDigi(
+    String accountId,
+    (String, String) creds,
+    MfaCodePrompt askMfaCode,
+  ) {
+    final since = _sinceFor(BillProvider.digi);
+    final skip = _skipFor(BillProvider.digi);
+    return _withDigi(accountId, creds, askMfaCode, (api) async {
       final bills = await api.fetchOpenBills(
         creds.$1,
         creds.$2,
@@ -1086,6 +1129,14 @@ class BillsProvider extends ChangeNotifier {
           // Jurnalul e opțional.
         }
       }
+    } else if (bill.provider == BillProvider.digi) {
+      pdf = await _withDigi<Uint8List?>(
+        account.id,
+        creds,
+        askMfaCode,
+        (api) =>
+            api.fetchInvoicePdf(bill.id.split('|').last, creds.$1, creds.$2),
+      );
     } else {
       if (bill.invoiceNumber.isEmpty) {
         throw BillFetchException('Factura nu are număr, nu poate fi deschisă.');

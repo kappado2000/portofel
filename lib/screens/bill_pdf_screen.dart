@@ -7,13 +7,12 @@ import 'package:provider/provider.dart';
 import '../models/bill.dart';
 import '../providers/bills_provider.dart';
 import '../services/bill_http.dart';
-import '../services/eon_api.dart';
 import '../utils/formatters.dart';
 
 /// Cere codul de verificare trimis de E.ON. Întoarce `null` la renunțare.
 Future<String?> askEonMfaCode(
   BuildContext context,
-  EonMfaRequired challenge,
+  MfaRequired challenge,
   String username,
 ) {
   final controller = TextEditingController();
@@ -49,13 +48,13 @@ Future<String?> askEonMfaCode(
         }
 
         return AlertDialog(
-          title: const Text('Cod de verificare E.ON'),
+          title: Text('Cod de verificare ${challenge.provider}'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Pentru contul $username, E.ON a trimis un cod prin '
+                'Pentru contul $username, ${challenge.provider} a trimis un cod prin '
                 '$via$to. Introdu-l imediat, expiră repede.',
               ),
               if (status != null) ...[
