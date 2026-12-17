@@ -656,13 +656,33 @@ class _BillsScreenState extends State<BillsScreen> {
                 children: [
                   for (final g in provider.pages)
                     ActionChip(
+                      backgroundColor: provider.overdueBills(g.id).isEmpty
+                          ? null
+                          : Colors.red.shade600,
+                      side: provider.overdueBills(g.id).isEmpty
+                          ? null
+                          : BorderSide.none,
                       avatar: Icon(
-                        Icons.folder,
+                        provider.overdueBills(g.id).isEmpty
+                            ? Icons.folder
+                            : Icons.warning_amber_rounded,
                         size: 20,
-                        color: Colors.amber.shade700,
+                        color: provider.overdueBills(g.id).isEmpty
+                            ? Colors.amber.shade700
+                            : Colors.white,
                       ),
                       label: Text(
-                        '${g.name} · ${_lei(provider.unpaidTotal(page: g.id))}',
+                        provider.overdueBills(g.id).isEmpty
+                            ? '${g.name} · '
+                                  '${_lei(provider.unpaidTotal(page: g.id))}'
+                            : '${g.name} · restanță '
+                                  '${_lei(provider.overdueBills(g.id).fold<double>(0, (s, b) => s + b.balance))}',
+                        style: provider.overdueBills(g.id).isEmpty
+                            ? null
+                            : const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                              ),
                       ),
                       onPressed: () => Navigator.push(
                         context,

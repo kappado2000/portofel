@@ -26,7 +26,7 @@ class StartScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bills = context.watch<BillsProvider>();
-    final overdue = bills.overdueBills();
+    final overdue = bills.allOverdueBills;
     final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(

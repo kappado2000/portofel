@@ -563,6 +563,12 @@ class BillsProvider extends ChangeNotifier {
       .where((b) => b.isOverdue && _inScope(b.provider, b.contractCode, page))
       .toList();
 
+  /// Restanțele de pe pagina principală și din toate paginile (dosarele).
+  List<Bill> get allOverdueBills => [
+    ...overdueBills(),
+    for (final g in _pages) ...overdueBills(g.id),
+  ];
+
   /// Totalul facturilor nebifate (opțional, doar ale unui furnizor),
   /// indiferent dacă sunt sau nu plătite la furnizor.
   double unpaidTotal({BillProvider? p, String? page}) => _sum(
