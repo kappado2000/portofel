@@ -43,6 +43,10 @@ class EonApi {
   };
 
   final JsonHttp _http = JsonHttp();
+
+  /// `false` în fundal: fără logare cu parola (E.ON ar trimite un cod prin
+  /// SMS); merge doar cu sesiunea salvată.
+  bool allowLogin = true;
   String? _accessToken;
   DateTime? _expiresAt;
   List<Map>? _contracts;
@@ -86,6 +90,11 @@ class EonApi {
   /// O singură încercare: încercările repetate blochează temporar contul
   /// la E.ON (cod 6068).
   Future<void> login(String username, String password) async {
+    if (!allowLogin) {
+      throw BillFetchException(
+        'E.ON: sesiunea a expirat; deschide aplicația pentru codul prin SMS.',
+      );
+    }
     final resp = await _http.send(
       'POST',
       '$_base/users/v1/userauth/login',

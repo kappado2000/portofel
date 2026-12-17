@@ -5,6 +5,7 @@ import 'providers/bills_provider.dart';
 import 'providers/money_provider.dart';
 import 'providers/profile_provider.dart';
 import 'screens/start_screen.dart';
+import 'services/background_check.dart';
 import 'screens/lock_screen.dart';
 
 Future<void> main() async {
@@ -13,6 +14,13 @@ Future<void> main() async {
   await profileProvider.init();
   final moneyProvider = MoneyProvider();
   final billsProvider = BillsProvider();
+  scheduleBackgroundCheck();
+  // După o verificare în fundal, facturile se recitesc de pe disc.
+  AppLifecycleListener(
+    onResume: () {
+      billsProvider.reloadFromDisk();
+    },
+  );
 
   runApp(
     MultiProvider(

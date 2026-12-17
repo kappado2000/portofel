@@ -182,7 +182,15 @@ class Rent {
 /// Hive per profil; datele de logare la furnizori stau în stocarea securizată
 /// a sistemului (Keychain / Keystore), nu în Hive.
 class BillsProvider extends ChangeNotifier {
-  static const _storage = FlutterSecureStorage();
+  /// Datele de logare se pot citi și cu telefonul blocat (după prima
+  /// deblocare de la pornire), pentru verificarea din fundal.
+  static const _storage = FlutterSecureStorage(
+    iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
+  );
+
+  /// Actualizare pornită de sistem în fundal: fără logare nouă la E.ON
+  /// (ar trimite un cod prin SMS pe care nu-l poate introduce nimeni).
+  bool _background = false;
 
   Box? _billsBox;
   Box? _metaBox;
@@ -609,15 +617,20 @@ class BillsProvider extends ChangeNotifier {
         : 'Restanțe la furnizori — ${parts.join(' · ')}';
   }
 
-  @override
-  void notifyListeners() {
-    super.notifyListeners();
+  /// Reprogramează notificarea zilnică după restanțele cunoscute acum.
+  Future<void> syncNotification() async {
     if (_profileId == null) return;
-    OverdueNotifier.schedule(
+    await OverdueNotifier.schedule(
       hour: notifyMinutes ~/ 60,
       minute: notifyMinutes % 60,
       body: notifyOn ? overdueNotice : null,
     );
+  }
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    syncNotification();
   }
 
   /// Restanțele de pe pagina principală și din toate paginile (dosarele).
@@ -683,6 +696,7 @@ class BillsProvider extends ChangeNotifier {
     }
     _errors.clear();
     await _migrateSingleAccounts();
+    await _migrateKeychainAccess();
     _loadRents();
     _accounts = [
       for (final m in await _readAccounts())
@@ -815,6 +829,55 @@ class BillsProvider extends ChangeNotifier {
   /// Actualizează facturile din toate conturile conectate. Erorile sunt
   /// reținute per cont (vezi [errorsFor]) — un cont căzut nu le blochează
   /// pe celelalte.
+  /// Datele salvate înainte de verificarea din fundal erau accesibile doar
+  /// cu telefonul deblocat; se rescriu o dată cu accesul nou (citirea le
+  /// găsește indiferent de nivel, ștergerea le șterge pe toate).
+  Future<void> _migrateKeychainAccess() async {
+    if (_metaBox?.get('keychain_first_unlock') == true || _background) return;
+    try {
+      final keys = [
+        _accountsKey,
+        for (final m in await _readAccounts()) _sessionKey('${m['id']}'),
+      ];
+      for (final key in keys) {
+        final value = await _storage.read(key: key);
+        if (value == null) continue;
+        await _storage.delete(key: key);
+        try {
+          await _storage.write(key: key, value: value);
+        } catch (_) {
+          // Nu se pierde nimic: se pune la loc cu accesul vechi.
+          await const FlutterSecureStorage().write(key: key, value: value);
+          rethrow;
+        }
+      }
+      await _metaBox?.put('keychain_first_unlock', true);
+    } catch (_) {
+      // Se reîncearcă la următoarea pornire.
+    }
+  }
+
+  /// Verificarea din fundal: actualizează facturile fără să ceară nimic
+  /// utilizatorului și reprogramează notificarea de restanțe.
+  Future<void> backgroundRefresh() async {
+    _background = true;
+    try {
+      await refresh(askMfaCode: (_, _) async => null);
+    } finally {
+      _background = false;
+    }
+    await syncNotification();
+  }
+
+  /// Reîncarcă facturile de pe disc (după o verificare făcută în fundal).
+  Future<void> reloadFromDisk() async {
+    final id = _profileId;
+    if (id == null || _refreshing) return;
+    _profileId = null;
+    await loadProfile(id);
+    notifyListeners();
+  }
+
   Future<void> refresh({required MfaCodePrompt askMfaCode}) async {
     if (_refreshing || _profileId == null) return;
     _refreshing = true;
@@ -917,7 +980,7 @@ class BillsProvider extends ChangeNotifier {
     MfaCodePrompt askMfaCode,
     Future<T> Function(EonApi api) action,
   ) async {
-    final api = EonApi();
+    final api = EonApi()..allowLogin = !_background;
     try {
       try {
         final raw = await _storage.read(key: _sessionKey(accountId));
