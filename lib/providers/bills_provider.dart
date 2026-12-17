@@ -14,6 +14,7 @@ import '../services/electrica_api.dart';
 import '../services/ebloc_api.dart';
 import '../services/eon_api.dart';
 import '../services/hidroelectrica_api.dart';
+import '../services/overdue_notifier.dart';
 
 /// Cere utilizatorului codul de verificare trimis de E.ON pentru contul
 /// [username]. Întoarce `null` dacă utilizatorul renunță.
@@ -562,6 +563,62 @@ class BillsProvider extends ChangeNotifier {
   List<Bill> overdueBills([String? page]) => _bills
       .where((b) => b.isOverdue && _inScope(b.provider, b.contractCode, page))
       .toList();
+
+  // ── Notificarea zilnică pentru restanțe ──
+
+  /// Cheia paginii principale în lista paginilor urmărite.
+  static const mainPageKey = 'main';
+
+  bool get notifyOn => _metaBox?.get('notify_on') == true;
+
+  /// Ora notificării, în minute de la miezul nopții (implicit 08:00).
+  int get notifyMinutes => (_metaBox?.get('notify_minutes') as int?) ?? 480;
+
+  /// Paginile urmărite ([mainPageKey] = pagina principală); implicit toate.
+  Set<String> get notifyPages {
+    final raw = _metaBox?.get('notify_pages');
+    if (raw is List) return {for (final e in raw) '$e'};
+    return {mainPageKey, for (final g in _pages) g.id};
+  }
+
+  Future<void> setNotify({
+    required bool on,
+    required int minutes,
+    required Set<String> pages,
+  }) async {
+    await _metaBox?.put('notify_on', on);
+    await _metaBox?.put('notify_minutes', minutes);
+    await _metaBox?.put('notify_pages', pages.toList());
+    notifyListeners();
+  }
+
+  /// Textul notificării: restanțele din paginile urmărite, sau `null`.
+  String? get overdueNotice {
+    final parts = <String>[];
+    for (final key in notifyPages) {
+      final page = key == mainPageKey ? null : key;
+      if (page != null && pageById(page) == null) continue;
+      final list = overdueBills(page);
+      if (list.isEmpty) continue;
+      final sum = list.fold<double>(0, (s, b) => s + b.balance);
+      final name = page == null ? 'Facturi' : pageById(page)!.name;
+      parts.add('$name: ${sum.toStringAsFixed(2).replaceAll('.', ',')} lei');
+    }
+    return parts.isEmpty
+        ? null
+        : 'Restanțe la furnizori — ${parts.join(' · ')}';
+  }
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    if (_profileId == null) return;
+    OverdueNotifier.schedule(
+      hour: notifyMinutes ~/ 60,
+      minute: notifyMinutes % 60,
+      body: notifyOn ? overdueNotice : null,
+    );
+  }
 
   /// Restanțele de pe pagina principală și din toate paginile (dosarele).
   List<Bill> get allOverdueBills => [

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../services/overdue_notifier.dart';
+
 import '../models/account.dart';
 import '../models/bill.dart';
 import '../providers/bills_provider.dart';
@@ -247,6 +249,108 @@ class _BillsScreenState extends State<BillsScreen> {
     context,
     MaterialPageRoute(builder: (_) => BillsHistoryScreen(pageId: _page)),
   );
+
+  /// Notificarea zilnică pentru restanțe: pornită/oprită, ora, dosarele.
+  Future<void> _chooseNotify() async {
+    final provider = context.read<BillsProvider>();
+    var on = provider.notifyOn;
+    var minutes = provider.notifyMinutes;
+    final pages = Set.of(provider.notifyPages);
+    String hhmm(int m) =>
+        '${(m ~/ 60).toString().padLeft(2, '0')}:'
+        '${(m % 60).toString().padLeft(2, '0')}';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          Widget pageBox(String key, String name) => CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            dense: true,
+            title: Text(name),
+            value: pages.contains(key),
+            onChanged: on
+                ? (v) => setLocal(
+                    () => v == true ? pages.add(key) : pages.remove(key),
+                  )
+                : null,
+          );
+          return AlertDialog(
+            title: const Text('Notificare restanțe'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Notificare zilnică'),
+                    value: on,
+                    onChanged: (v) => setLocal(() => on = v),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    enabled: on,
+                    leading: const Icon(Icons.schedule),
+                    title: Text('Ora ${hhmm(minutes)}'),
+                    onTap: () async {
+                      final t = await showTimePicker(
+                        context: ctx,
+                        initialTime: TimeOfDay(
+                          hour: minutes ~/ 60,
+                          minute: minutes % 60,
+                        ),
+                      );
+                      if (t != null) {
+                        setLocal(() => minutes = t.hour * 60 + t.minute);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 4),
+                  const Text('Restanțele din:'),
+                  pageBox(
+                    BillsProvider.mainPageKey,
+                    'Facturi (pagina principală)',
+                  ),
+                  for (final g in provider.pages) pageBox(g.id, g.name),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Notificarea folosește restanțele de la ultima '
+                    'actualizare a facturilor în aplicație și vine doar cât '
+                    'timp există restanțe.',
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Renunță'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Salvează'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (ok != true) return;
+    if (on && !await OverdueNotifier.requestPermission()) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Notificările sunt oprite pentru Cont. Pornește-le din '
+            'Setări › Notificări › Cont.',
+          ),
+        ),
+      );
+    }
+    await provider.setNotify(on: on, minutes: minutes, pages: pages);
+  }
 
   Future<void> _chooseStartDate() async {
     final provider = context.read<BillsProvider>();
@@ -584,6 +688,8 @@ class _BillsScreenState extends State<BillsScreen> {
                   _manageAccounts();
                 case 'start':
                   _chooseStartDate();
+                case 'notify':
+                  _chooseNotify();
                 case 'addresses':
                   _chooseAddresses();
                 case 'pageAddresses':
@@ -605,6 +711,10 @@ class _BillsScreenState extends State<BillsScreen> {
                 PopupMenuItem(
                   value: 'start',
                   child: Text('Facturi începând cu…'),
+                ),
+                PopupMenuItem(
+                  value: 'notify',
+                  child: Text('Notificare restanțe'),
                 ),
                 PopupMenuItem(
                   value: 'addresses',

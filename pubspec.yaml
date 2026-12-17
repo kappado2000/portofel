@@ -48,6 +48,9 @@ dependencies:
   crypto: ^3.0.6
   local_auth: ^3.0.2
   flutter_secure_storage: ^9.2.4
+  flutter_local_notifications: ^23.2.0
+  timezone: ^0.11.2
+  flutter_timezone: ^5.1.1
 
 dev_dependencies:
   flutter_test:
