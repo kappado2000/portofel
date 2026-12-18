@@ -9,6 +9,19 @@ import 'package:portofel/services/ebloc_api.dart';
 import 'package:portofel/utils/formatters.dart';
 
 void main() {
+  test('La e-bloc se afișează luna listei, nu o dată de emitere', () {
+    final bill = Bill(
+      id: 'ebloc|1|2026-12',
+      provider: BillProvider.ebloc,
+      contractCode: '1',
+      amount: 100,
+      balance: 100,
+      issueDate: DateTime(2027, 1),
+      fetchedAt: DateTime(2027, 1, 5),
+    );
+    expect(billDatesLine(bill), 'Lista pe 12.2026');
+  });
+
   test('Rândul care adună alte două facturi nu e o factură', () {
     Bill bill(String n, double amount, DateTime issued, [String code = 'A']) =>
         Bill(

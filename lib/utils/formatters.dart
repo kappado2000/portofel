@@ -51,6 +51,13 @@ String? billIndexLine(Bill bill) {
 /// „Emisă 14.09.2026” și „Scadentă 14.10.2026”, pe rânduri separate (doar cele
 /// cunoscute); fără nicio dată, „Factura”.
 String billDatesLine(Bill bill) {
+  // e-bloc nu dă date, doar luna listei; [Bill.issueDate] e întâi ale lunii
+  // următoare și nu trebuie arătată ca dată de emitere.
+  final issued = bill.issueDate;
+  if (bill.provider == BillProvider.ebloc && issued != null) {
+    final month = DateTime(issued.year, issued.month - 1);
+    return 'Lista pe ${month.month.toString().padLeft(2, '0')}.${month.year}';
+  }
   final lines = [
     if (bill.issueDate != null) 'Emisă ${dateFormat.format(bill.issueDate!)}',
     if (bill.dueDate != null) 'Scadentă ${dateFormat.format(bill.dueDate!)}',

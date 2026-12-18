@@ -1081,7 +1081,7 @@ class _RentScreenState extends State<RentScreen> {
                             'Nr. ${bill.invoiceNumber}',
                           ?(bill.issueDate == null
                               ? null
-                              : dateFormat.format(bill.issueDate!)),
+                              : billDatesLine(bill).replaceAll('\n', ' · ')),
                         ].join(' · '),
                       ),
                       trailing: Text(
