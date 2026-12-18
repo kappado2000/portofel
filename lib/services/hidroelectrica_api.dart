@@ -504,7 +504,28 @@ class HidroelectricaApi {
       }
     }
 
+    // După documentația serviciului (/Service/Help): AccountNumber și
+    // UserID sunt numere întregi (numărul contului nu încape, iar portalul
+    // web trimite 0), IsBillPDF = 1, iar factura vine în InvoiceNumber, ca
+    // identificatorul criptat din istoric (cel folosit și de portalul web).
+    final userId = int.tryParse(_userId ?? '') ?? 0;
+    final account = int.tryParse('${entry['AccountNumber'] ?? ''}');
+    Map<String, dynamic> typed(int accountNumber, String invoice) => {
+      'AccountNumber': accountNumber,
+      'IsBillPDF': 1,
+      'UserID': userId,
+      'IsPreLogin': 0,
+      'IsDashboard': 0,
+      'InvoiceNumber': invoice,
+    };
     final attempts = <(String, Map<String, dynamic>)>[
+      if (encrypted.isNotEmpty) ('tip:0+invoiceId', typed(0, encrypted)),
+      ('tip:0+exbel', typed(0, exbel)),
+      if (account != null && account <= 0x7FFFFFFF) ...[
+        if (encrypted.isNotEmpty)
+          ('tip:cont+invoiceId', typed(account, encrypted)),
+        ('tip:cont+exbel', typed(account, exbel)),
+      ],
       if (encrypted.isNotEmpty)
         for (final key in const [
           'InvoiceId',
