@@ -168,7 +168,9 @@ class BillPdfScreen extends StatelessWidget {
     final name = billProviderLabel(bill.provider);
     final number = bill.invoiceNumber.isEmpty ? 'factura' : bill.invoiceNumber;
     return Scaffold(
-      appBar: AppBar(title: Text('$name · ${billDatesLine(bill)}')),
+      appBar: AppBar(
+        title: Text('$name · ${billDatesLine(bill).replaceAll('\n', ' · ')}'),
+      ),
       body: PdfPreview(
         build: (_) async => pdf,
         pdfFileName: '${name}_$number.pdf',

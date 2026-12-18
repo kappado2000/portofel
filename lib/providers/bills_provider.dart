@@ -1290,6 +1290,15 @@ class BillsProvider extends ChangeNotifier {
       b.openAtProvider = false;
       await _billsBox?.put(b.id, b.toMap());
     }
+    // Totalurile din istoricul Hidroelectrica nu sunt facturi: se scot (și
+    // cele salvate mai demult), dacă nu au fost bifate sau puse în istoric.
+    final sums = sumRows(
+      _bills.where((b) => b.provider == BillProvider.hidroelectrica),
+    ).where((b) => !b.paid && !b.archived && !b.openAtProvider).toList();
+    for (final b in sums) {
+      _bills.remove(b);
+      await _billsBox?.delete(b.id);
+    }
   }
 
   Future<void> setPaid(Bill bill, bool paid) async {

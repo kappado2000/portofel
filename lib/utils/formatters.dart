@@ -48,11 +48,14 @@ String? billIndexLine(Bill bill) {
   return extra.isEmpty ? range : '$range ($extra)';
 }
 
-/// „Factura 14.10.2026” — factura cu data scadenței (sau, în lipsa ei, cu
-/// data emiterii).
+/// „Emisă 14.09.2026” și „Scadentă 14.10.2026”, pe rânduri separate (doar cele
+/// cunoscute); fără nicio dată, „Factura”.
 String billDatesLine(Bill bill) {
-  final date = bill.dueDate ?? bill.issueDate;
-  return date == null ? 'Factura' : 'Factura ${dateFormat.format(date)}';
+  final lines = [
+    if (bill.issueDate != null) 'Emisă ${dateFormat.format(bill.issueDate!)}',
+    if (bill.dueDate != null) 'Scadentă ${dateFormat.format(bill.dueDate!)}',
+  ];
+  return lines.isEmpty ? 'Factura' : lines.join('\n');
 }
 
 /// Perioada de consum, scurtată la „03.08-04.09”. Dacă textul nu conține

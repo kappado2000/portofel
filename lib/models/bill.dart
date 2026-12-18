@@ -9,6 +9,41 @@ String billProviderLabel(BillProvider p) => switch (p) {
   BillProvider.aquaserv => 'Aquaserv',
 };
 
+/// Rândurile care repetă suma a două alte facturi ale aceluiași loc de consum
+/// (emise la cel mult 62 de zile distanță). Istoricul Hidroelectrica le
+/// întoarce printre facturi (ex. 392,94 = 196,35 + 196,59), dar nu sunt
+/// facturi separate și ar dubla totalul.
+List<Bill> sumRows(Iterable<Bill> bills) {
+  int cents(Bill b) => (b.amount * 100).round();
+  DateTime? day(Bill b) => b.issueDate ?? b.dueDate;
+  bool near(Bill a, Bill b) {
+    final x = day(a), y = day(b);
+    return x != null && y != null && x.difference(y).inDays.abs() <= 62;
+  }
+
+  final all = bills.toList();
+  return [
+    for (final total in all)
+      if (all.any(
+        (a) =>
+            !identical(a, total) &&
+            cents(a) > 0 &&
+            a.contractCode == total.contractCode &&
+            near(a, total) &&
+            all.any(
+              (b) =>
+                  !identical(b, total) &&
+                  !identical(b, a) &&
+                  cents(b) > 0 &&
+                  b.contractCode == total.contractCode &&
+                  near(b, total) &&
+                  cents(a) + cents(b) == cents(total),
+            ),
+      ))
+        total,
+  ];
+}
+
 /// O factură preluată de la un furnizor. [amount] e valoarea facturii;
 /// [balance] și [openAtProvider] reflectă plata reală la furnizor, la
 /// ultima actualizare. [paid] e bifa pusă manual de utilizator (evidența

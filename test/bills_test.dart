@@ -9,6 +9,26 @@ import 'package:portofel/services/ebloc_api.dart';
 import 'package:portofel/utils/formatters.dart';
 
 void main() {
+  test('Rândul care adună alte două facturi nu e o factură', () {
+    Bill bill(String n, double amount, DateTime issued, [String code = 'A']) =>
+        Bill(
+          id: Bill.buildId(BillProvider.hidroelectrica, code, n),
+          provider: BillProvider.hidroelectrica,
+          contractCode: code,
+          amount: amount,
+          balance: amount,
+          issueDate: issued,
+          fetchedAt: issued,
+        );
+    final bills = [
+      bill('1', 196.35, DateTime(2026, 11, 14)),
+      bill('2', 392.94, DateTime(2026, 11, 14)),
+      bill('3', 196.59, DateTime(2026, 12, 14)),
+      bill('4', 392.94, DateTime(2026, 11, 14), 'B'),
+    ];
+    expect(sumRows(bills).map((b) => b.id), ['hidroelectrica|A|2']);
+  });
+
   test('Bill round-trips through map serialization', () {
     final bill = Bill(
       id: Bill.buildId(BillProvider.eon, '100200', 'F123'),
@@ -41,7 +61,7 @@ void main() {
     expect(restored.paidAt, bill.paidAt);
     expect(restored.openAtProvider, isFalse);
     expect(restored.archived, isTrue);
-    expect(billDatesLine(restored), 'Factura 01.10.2026');
+    expect(billDatesLine(restored), 'Emisă 01.09.2026\nScadentă 01.10.2026');
     expect(restored.indexFrom, 1200);
     expect(restored.indexTo, 1350);
     expect(restored.readingType, 'Autocitire');
