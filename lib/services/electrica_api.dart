@@ -71,23 +71,6 @@ class ElectricaApi {
     for (final client in clients is List ? clients.whereType<Map>() : <Map>[]) {
       final clientCode = '${client['ClientCode'] ?? ''}'.trim();
       if (clientCode.isEmpty) continue;
-
-      // Contract → loc de consum, pentru a lega fiecare factură de o adresă.
-      final nlcByContract = <String, String>{};
-      final contracts = client['to_ContContract'];
-      for (final contract
-          in contracts is List ? contracts.whereType<Map>() : <Map>[]) {
-        final account = '${contract['ContractAccount'] ?? ''}'.trim();
-        final locs = contract['to_LocConsum'];
-        for (final loc in locs is List ? locs.whereType<Map>() : <Map>[]) {
-          final nlc = '${loc['IdLocConsum'] ?? ''}'.trim();
-          if (nlc.isEmpty) continue;
-          locations[nlc] = _address(loc);
-          nlcByContract.putIfAbsent(account, () => nlc);
-        }
-      }
-      if (nlcByContract.isEmpty) continue;
-
       final start = now.subtract(const Duration(days: 365));
       final invResp = await _get(
         '/client-code-invoices/$clientCode/${day(start)}/${day(now)}/false',
@@ -97,14 +80,77 @@ class ElectricaApi {
           'Electrica: nu am putut citi facturile (cod ${invResp.status}).',
         );
       }
-      for (final inv in _list(invResp.body)) {
+      bills.addAll(
+        parseClient(
+          client,
+          invResp.body,
+          since: since,
+          sinceDefault: sinceDefault,
+          skip: skip,
+          seen: seen,
+          now: now,
+        ),
+      );
+    }
+    return bills;
+  }
+
+  /// Facturile unui client din răspunsul `client-code-invoices`, legate de
+  /// locurile de consum din ierarhia contului ([client]). Completează
+  /// [locations].
+  List<Bill> parseClient(
+    Map client,
+    dynamic invoicesBody, {
+    Map<String, DateTime> since = const {},
+    DateTime? sinceDefault,
+    Set<String> skip = const {},
+    Set<String>? seen,
+    DateTime? now,
+  }) {
+    final bills = <Bill>[];
+    seen ??= <String>{};
+    now ??= DateTime.now();
+    {
+      // Contract → loc de consum, pentru a lega fiecare factură de o adresă.
+      // Unele contracte vin fără locul de consum; atunci adresa e cea a
+      // contractului, iar locul îl dă factura (nlcField).
+      final nlcByContract = <String, String>{};
+      final addressByContract = <String, String>{};
+      final contracts = client['to_ContContract'];
+      for (final contract
+          in contracts is List ? contracts.whereType<Map>() : <Map>[]) {
+        final account = '${contract['ContractAccount'] ?? ''}'.trim();
+        final contractAddress = _address(contract);
+        if (account.isNotEmpty && contractAddress.isNotEmpty) {
+          addressByContract[account] = contractAddress;
+        }
+        final locs = contract['to_LocConsum'];
+        for (final loc in locs is List ? locs.whereType<Map>() : <Map>[]) {
+          final nlc = '${loc['IdLocConsum'] ?? ''}'.trim();
+          if (nlc.isEmpty) continue;
+          locations[nlc] = _address(loc);
+          nlcByContract.putIfAbsent(account, () => nlc);
+        }
+      }
+      if (nlcByContract.isEmpty && addressByContract.isEmpty) return bills;
+
+      for (final inv in _list(invoicesBody)) {
         final direct = '${inv['nlcField'] ?? inv['NLC'] ?? inv['Nlc'] ?? ''}'
             .trim();
         final account =
             '${inv['ContractAccount'] ?? inv['ContractAcccount'] ?? ''}'.trim();
-        final nlc = locations.containsKey(direct)
+        final nlc = direct.isNotEmpty
             ? direct
-            : nlcByContract[account] ?? nlcByContract.values.first;
+            : nlcByContract[account] ??
+                  (account.isNotEmpty
+                      ? account
+                      : nlcByContract.values.firstOrNull ?? '');
+        if (nlc.isEmpty) continue;
+        if (!locations.containsKey(nlc)) {
+          final address = addressByContract[account];
+          if (address == null) continue;
+          locations[nlc] = address;
+        }
         if (skip.contains(nlc)) continue;
 
         final amount = parseAmount(
@@ -126,7 +172,9 @@ class ElectricaApi {
         final issued = parseBillDate(inv['IssueDate']);
         final from = since[nlc] ?? sinceDefault;
         final recent = from != null && issued != null && issued.isAfter(from);
-        if (amount <= 0 || (unpaid <= 0 && !recent)) continue;
+        // Facturile de 0 lei rămân (contează la chirie); cele negative
+        // (storno, regularizări în favoarea clientului) nu.
+        if (amount < 0 || (unpaid <= 0 && !recent)) continue;
 
         final number =
             '${inv['InvoiceNumber'] ?? inv['FiscalNumber'] ?? inv['DocumentNumber'] ?? inv['InvoiceId'] ?? ''}'

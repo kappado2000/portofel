@@ -1203,6 +1203,28 @@ class BillsProvider extends ChangeNotifier {
       fetchedIds.add(f.id);
       final existing = _bills.where((b) => b.id == f.id).firstOrNull;
       if (existing == null) {
+        // Aceeași factură salvată înainte la alt loc de consum (ex. Electrica
+        // punea contractele fără loc de consum la prima adresă): se mută la
+        // locul corect, cu bifa și starea din istoric.
+        final moved = f.invoiceNumber.isEmpty
+            ? null
+            : _bills
+                  .where(
+                    (b) =>
+                        b.provider == f.provider &&
+                        b.accountId == account.id &&
+                        b.invoiceNumber == f.invoiceNumber &&
+                        b.contractCode != f.contractCode,
+                  )
+                  .firstOrNull;
+        if (moved != null) {
+          f
+            ..paid = moved.paid
+            ..paidAt = moved.paidAt
+            ..archived = moved.archived;
+          _bills.remove(moved);
+          await _billsBox?.delete(moved.id);
+        }
         _bills.add(f);
         await _billsBox?.put(f.id, f.toMap());
       } else {
