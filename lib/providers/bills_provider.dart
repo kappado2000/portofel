@@ -212,6 +212,21 @@ class BillsProvider extends ChangeNotifier {
       _accounts.where((a) => a.provider == p).toList();
   bool isConnected(BillProvider p) => _accounts.any((a) => a.provider == p);
 
+  /// Eroarea ultimei actualizări a unui cont, dacă a avut.
+  String? accountError(String accountId) => _errors[accountId];
+
+  /// Când s-au adus ultima dată facturile unui cont.
+  DateTime? accountUpdated(String accountId) {
+    final v = _metaBox?.get('updated_$accountId');
+    return v is String ? DateTime.tryParse(v) : null;
+  }
+
+  /// Câte locuri de consum are un cont (după ultima actualizare).
+  int accountLocationCount(String accountId) {
+    final raw = _metaBox?.get('locations_$accountId');
+    return raw is Map ? raw.length : 0;
+  }
+
   /// Erorile ultimei actualizări pentru conturile unui furnizor. Când are
   /// mai multe conturi, fiecare mesaj începe cu utilizatorul contului.
   List<String> errorsFor(BillProvider p) {

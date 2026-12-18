@@ -156,61 +156,14 @@ class _BillsScreenState extends State<BillsScreen> {
   }
 
   /// Lista conturilor conectate, cu adăugare și modificare.
-  Future<void> _manageAccounts() async {
-    final choice = await showDialog<(BillProvider, BillAccount?)>(
-      context: context,
-      builder: (ctx) {
-        final provider = ctx.watch<BillsProvider>();
-        return AlertDialog(
-          title: const Text('Conturi furnizori'),
-          contentPadding: const EdgeInsets.fromLTRB(0, 16, 0, 0),
-          content: SizedBox(
-            width: 420,
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                for (final p in BillProvider.values) ...[
-                  for (final a in provider.accountsFor(p))
-                    ListTile(
-                      leading: CircleAvatar(
-                        radius: 16,
-                        backgroundColor: billProviderScheme(
-                          ctx,
-                          p,
-                        ).primaryContainer,
-                        foregroundColor: billProviderScheme(
-                          ctx,
-                          p,
-                        ).onPrimaryContainer,
-                        child: Text(billProviderLabel(p)[0]),
-                      ),
-                      title: Text(a.username),
-                      subtitle: Text(billProviderLabel(p)),
-                      trailing: const Icon(Icons.edit_outlined),
-                      onTap: () => Navigator.pop(ctx, (p, a)),
-                    ),
-                  ListTile(
-                    leading: const Icon(Icons.add),
-                    title: Text('Adaugă cont ${billProviderLabel(p)}'),
-                    onTap: () => Navigator.pop(ctx, (p, null)),
-                  ),
-                  if (p != BillProvider.values.last) const Divider(height: 1),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Închide'),
-            ),
-          ],
-        );
-      },
-    );
-    if (choice == null || !mounted) return;
-    await _editAccount(choice.$1, account: choice.$2);
-  }
+  Future<void> _manageAccounts() => Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => _AccountsPage(
+        onEdit: (p, account) => _editAccount(p, account: account),
+      ),
+    ),
+  );
 
   Future<void> _saveToHistory() async {
     final provider = context.read<BillsProvider>();
@@ -904,6 +857,252 @@ class _TotalsCard extends StatelessWidget {
 }
 
 /// Avertizare: facturi pe care banca nu le-a plătit până la scadență.
+/// Pagina „Conturi furnizori”: câte un card colorat pentru fiecare furnizor
+/// conectat, cu conturile lui (ultima actualizare, eroarea), iar jos
+/// furnizorii încă neconectați, ca butoane de adăugare.
+class _AccountsPage extends StatelessWidget {
+  final Future<void> Function(BillProvider p, BillAccount? account) onEdit;
+
+  const _AccountsPage({required this.onEdit});
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<BillsProvider>();
+    final connected = [
+      for (final p in BillProvider.values)
+        if (provider.isConnected(p)) p,
+    ];
+    final others = [
+      for (final p in BillProvider.values)
+        if (!provider.isConnected(p)) p,
+    ];
+    return Scaffold(
+      backgroundColor: billsPageBackground(context),
+      appBar: AppBar(title: const Text('Conturi furnizori')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        children: [
+          if (connected.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Text(
+                'Niciun furnizor conectat încă. Alege unul de mai jos.',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          for (final p in connected) ...[
+            _ProviderAccountsCard(billProvider: p, onEdit: onEdit),
+            const SizedBox(height: 14),
+          ],
+          if (others.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Adaugă furnizor',
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                for (final p in others)
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: billCardColors(context, p).header,
+                      side: BorderSide(
+                        color: billCardColors(context, p).header,
+                        width: 1.5,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    onPressed: () => onEdit(p, null),
+                    icon: const Icon(Icons.add),
+                    label: Text(billProviderLabel(p)),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ProviderAccountsCard extends StatelessWidget {
+  final BillProvider billProvider;
+  final Future<void> Function(BillProvider p, BillAccount? account) onEdit;
+
+  const _ProviderAccountsCard({
+    required this.billProvider,
+    required this.onEdit,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<BillsProvider>();
+    final colors = billCardColors(context, billProvider);
+    final accounts = provider.accountsFor(billProvider);
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: colors.body,
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.10),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            color: colors.header,
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    billProviderLabel(billProvider),
+                    style: TextStyle(
+                      color: colors.onHeader,
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                Text(
+                  accounts.length == 1
+                      ? '1 cont'
+                      : '${accounts.length} conturi',
+                  style: TextStyle(color: colors.onHeader),
+                ),
+                const SizedBox(width: 8),
+              ],
+            ),
+          ),
+          for (final (i, a) in accounts.indexed) ...[
+            if (i > 0)
+              Divider(
+                height: 1,
+                indent: 16,
+                endIndent: 16,
+                color: colors.strip,
+              ),
+            InkWell(
+              onTap: () => onEdit(billProvider, a),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 18,
+                      backgroundColor: colors.strip,
+                      foregroundColor: colors.header,
+                      child: const Icon(Icons.person_outline, size: 20),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            a.username,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 15,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          _AccountStatus(
+                            error: provider.accountError(a.id),
+                            updated: provider.accountUpdated(a.id),
+                            places: provider.accountLocationCount(a.id),
+                            muted: muted,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(Icons.edit_outlined, color: colors.header),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          Align(
+            alignment: Alignment.centerRight,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+              child: TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: colors.header),
+                onPressed: () => onEdit(billProvider, null),
+                icon: const Icon(Icons.add),
+                label: const Text('Adaugă cont'),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AccountStatus extends StatelessWidget {
+  final String? error;
+  final DateTime? updated;
+  final int places;
+  final Color muted;
+
+  const _AccountStatus({
+    required this.error,
+    required this.updated,
+    required this.places,
+    required this.muted,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (error != null) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            Icons.warning_amber_rounded,
+            size: 16,
+            color: Colors.red.shade700,
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              error!,
+              style: TextStyle(color: Colors.red.shade700, fontSize: 13),
+            ),
+          ),
+        ],
+      );
+    }
+    final parts = [
+      if (places > 0)
+        places == 1 ? '1 loc de consum' : '$places locuri de consum',
+      updated == null
+          ? 'neactualizat încă'
+          : 'actualizat ${dateTimeFormat.format(updated!.toLocal())}',
+    ];
+    return Text(
+      parts.join(' · '),
+      style: TextStyle(color: muted, fontSize: 13),
+    );
+  }
+}
+
 /// Cardul unui dosar (pagină cu nume) de pe pagina principală: nume, suma
 /// de plată și numărul facturilor; la restanță, o etichetă roșie cu suma.
 class _FolderCard extends StatelessWidget {
