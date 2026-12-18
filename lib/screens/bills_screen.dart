@@ -761,72 +761,48 @@ class _BillsScreenState extends State<BillsScreen> {
             ],
             if (_page == null) ...[
               const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  for (final g in provider.pages)
-                    ActionChip(
-                      backgroundColor: provider.overdueBills(g.id).isEmpty
-                          ? null
-                          : Colors.red.shade600,
-                      side: provider.overdueBills(g.id).isEmpty
-                          ? null
-                          : BorderSide.none,
-                      avatar: Icon(
-                        provider.overdueBills(g.id).isEmpty
-                            ? Icons.folder
-                            : Icons.warning_amber_rounded,
-                        size: 20,
-                        color: provider.overdueBills(g.id).isEmpty
-                            ? Colors.amber.shade700
-                            : Colors.white,
-                      ),
-                      label: Text(
-                        provider.overdueBills(g.id).isEmpty
-                            ? '${g.name} · '
-                                  '${_lei(provider.unpaidTotal(page: g.id))}'
-                            : '${g.name} · restanță '
-                                  '${_lei(provider.overdueBills(g.id).fold<double>(0, (s, b) => s + b.balance))}',
-                        style: provider.overdueBills(g.id).isEmpty
-                            ? null
-                            : const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
+              LayoutBuilder(
+                builder: (context, box) {
+                  final width = (box.maxWidth - 12) / 2;
+                  return Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      for (final g in provider.pages)
+                        SizedBox(
+                          width: width,
+                          child: _FolderCard(
+                            name: g.name,
+                            unpaid: provider.unpaidTotal(page: g.id),
+                            count: provider.unpaidCount(g.id),
+                            overdue: provider
+                                .overdueBills(g.id)
+                                .fold<double>(0, (s, b) => s + b.balance),
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => BillsScreen(pageId: g.id),
                               ),
-                      ),
-                      onPressed: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => BillsScreen(pageId: g.id),
+                            ),
+                          ),
                         ),
+                      SizedBox(
+                        width: width,
+                        child: _NewFolderCard(onTap: _addPage),
                       ),
-                    ),
-                  Tooltip(
-                    message: 'Pagină nouă',
-                    child: Material(
-                      color: Colors.amber.shade700,
-                      borderRadius: BorderRadius.circular(10),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: _addPage,
-                        child: const SizedBox(
-                          width: 44,
-                          height: 36,
-                          child: Icon(Icons.add, color: Colors.white),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+                    ],
+                  );
+                },
               ),
             ],
             const SizedBox(height: 16),
             for (final p in BillProvider.values)
               if (_page != null
                   ? provider.visibleLocationsFor(p, _page).isNotEmpty
-                  : !provider.hasAnyAccount || provider.isConnected(p))
+                  : !provider.hasAnyAccount ||
+                        (provider.isConnected(p) &&
+                            (provider.locationsFor(p).isEmpty ||
+                                provider.visibleLocationsFor(p).isNotEmpty)))
                 _ProviderSection(
                   pageId: _page,
                   billProvider: p,
@@ -928,6 +904,160 @@ class _TotalsCard extends StatelessWidget {
 }
 
 /// Avertizare: facturi pe care banca nu le-a plătit până la scadență.
+/// Cardul unui dosar (pagină cu nume) de pe pagina principală: nume, suma
+/// de plată și numărul facturilor; la restanță, o etichetă roșie cu suma.
+class _FolderCard extends StatelessWidget {
+  final String name;
+  final double unpaid;
+  final int count;
+  final double overdue;
+  final VoidCallback onTap;
+
+  const _FolderCard({
+    required this.name,
+    required this.unpaid,
+    required this.count,
+    required this.overdue,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final accent = Colors.amber.shade800;
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    return Material(
+      color: Colors.transparent,
+      child: Ink(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: dark
+                ? [const Color(0xFF3A2F14), const Color(0xFF2A2412)]
+                : [const Color(0xFFFFF4D6), const Color(0xFFFFE6A8)],
+          ),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: accent.withValues(alpha: 0.35)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.10),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 176),
+            padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: accent,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(
+                        Icons.folder_rounded,
+                        color: Colors.white,
+                        size: 22,
+                      ),
+                    ),
+                    const Spacer(),
+                    Icon(Icons.chevron_right, color: muted),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  count == 0
+                      ? 'Totul achitat ✓'
+                      : 'De plată ${_lei(unpaid)}\n'
+                            '${count == 1 ? 'o factură' : '$count facturi'}',
+                  style: TextStyle(color: muted, fontSize: 13),
+                ),
+                if (overdue > 0) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.red.shade600,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      'restanță ${_lei(overdue)}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Cardul „Dosar nou”, alături de dosare.
+class _NewFolderCard extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _NewFolderCard({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = Colors.amber.shade800;
+    return InkWell(
+      borderRadius: BorderRadius.circular(18),
+      onTap: onTap,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 176),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: accent.withValues(alpha: 0.6), width: 1.5),
+        ),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.create_new_folder_outlined, color: accent, size: 30),
+              const SizedBox(height: 6),
+              Text(
+                'Dosar nou',
+                style: TextStyle(color: accent, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _OverdueBanner extends StatelessWidget {
   final List<Bill> bills;
 

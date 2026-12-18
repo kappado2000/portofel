@@ -26,7 +26,7 @@ class StartScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bills = context.watch<BillsProvider>();
-    final overdue = bills.allOverdueBills;
+    final overdue = bills.overdueByPage;
     final textTheme = Theme.of(context).textTheme;
 
     return Scaffold(
@@ -63,11 +63,11 @@ class StartScreen extends StatelessWidget {
                     subtitle: bills.hasAnyAccount
                         ? 'Nebifate: ${formatAmount(bills.unpaidTotal(), AccountCurrency.ron)}'
                         : 'Utilități: Hidroelectrica, E.ON, Electrica',
-                    warning: overdue.isEmpty
-                        ? null
-                        : overdue.length == 1
-                        ? 'O factură restantă'
-                        : '${overdue.length} facturi restante',
+                    warnings: [
+                      for (final (name, sum) in overdue)
+                        '${name ?? 'Facturi'} - restanță '
+                            '${formatAmount(sum, AccountCurrency.ron)}',
+                    ],
                     gradient: LinearGradient(
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
@@ -104,7 +104,7 @@ class _ChoiceCard extends StatelessWidget {
   final IconData icon;
   final String title;
   final String subtitle;
-  final String? warning;
+  final List<String> warnings;
   final Gradient gradient;
   final VoidCallback onTap;
 
@@ -114,7 +114,7 @@ class _ChoiceCard extends StatelessWidget {
     required this.subtitle,
     required this.gradient,
     required this.onTap,
-    this.warning,
+    this.warnings = const [],
   });
 
   @override
@@ -162,8 +162,8 @@ class _ChoiceCard extends StatelessWidget {
                           fontSize: 15,
                         ),
                       ),
-                      if (warning != null) ...[
-                        const SizedBox(height: 8),
+                      for (final warning in warnings) ...[
+                        const SizedBox(height: 6),
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 10,
@@ -174,7 +174,7 @@ class _ChoiceCard extends StatelessWidget {
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
-                            warning!,
+                            warning,
                             style: const TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.w600,

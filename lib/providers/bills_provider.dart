@@ -670,6 +670,21 @@ class BillsProvider extends ChangeNotifier {
 
   int paidCount([String? page]) => _activeIn(page).where((b) => b.paid).length;
 
+  /// Numărul facturilor nebifate de pe o pagină.
+  int unpaidCount([String? page]) =>
+      _activeIn(page).where((b) => !b.paid).length;
+
+  /// Restanțele grupate pe pagini: (numele paginii, suma restantă). Pagina
+  /// principală apare cu numele `null`.
+  List<(String?, double)> get overdueByPage => [
+    for (final (name, id) in [
+      (null, null),
+      for (final g in _pages) (g.name, g.id),
+    ])
+      if (overdueBills(id).isNotEmpty)
+        (name, overdueBills(id).fold<double>(0, (s, b) => s + b.balance)),
+  ];
+
   String get _accountsKey => 'bills_${_profileId}_accounts';
   String _sessionKey(String accountId) =>
       'bills_${_profileId}_eon_session_$accountId';
